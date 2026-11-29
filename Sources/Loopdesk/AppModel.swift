@@ -1,0 +1,316 @@
+import AppKit
+import AVFoundation
+import ServiceManagement
+import UniformTypeIdentifiers
+
+/// Single source of truth shared by the main window and the menu-bar menu.
+final class AppModel: ObservableObject {
+    let wallpaper = WallpaperController()
+    private var power: PowerMonitor?
+    private(set) var shuffleTimer: Timer?
+
+    @Published private(set) var currentVideo: URL?
+    @Published private(set) var videos: [URL] = []
+    @Published private(set) var isPlaying = false
+    @Published private(set) var statusText = "No video chosen"
+    @Published private(set) var thumbnails: [URL: NSImage] = [:]
+    @Published private(set) var loginEnabled = SMAppService.mainApp.status == .enabled
+
+    // Lock screen + screen saver
+    let lock = LockScreenManager()
+    @Published private(set) var lockMode: LockScreenManager.Mode = .sameAsHome
+    @Published private(set) var lockVideoName: String?
+    @Published private(set) var lockImageEnabled = false
+    @Published private(set) var lockPreview: NSImage?
+    @Published private(set) var saverInstalled = false
+    @Published private(set) var saverSelected = false
+    @Published private(set) var currentSaverName: String?
+    @Published private(set) var lockDelay: LockScreenManager.LockDelay = .unknown
+    @Published private(set) var idleMinutes: Int?
+    private var lockSyncedHome: URL?
+
+    @Published var pauseOnBattery = Settings.pauseOnBattery {
+        didSet {
+            Settings.pauseOnBattery = pauseOnBattery
+            wallpaper.setPaused(pauseOnBattery && PowerMonitor.isOnBattery(), reason: .battery)
+        }
+    }
+    @Published var pauseWhenCovered = Settings.pauseWhenCovered {
+        didSet { Settings.pauseWhenCovered = pauseWhenCovered; wallpaper.reevaluateCovered() }
+    }
+    @Published var shuffleMinutes = Settings.shuffleMinutes {
+        didSet { Settings.shuffleMinutes = shuffleMinutes; restartShuffleTimer() }
+    }
+
+    var sourceName: String? {
+        Settings.sourcePath.map { URL(fileURLWithPath: $0).lastPathComponent }
+    }
+    var userPaused: Bool { Settings.userPaused }
+
+    init() {
+        wallpaper.onStateChange = { [weak self] in self?.refresh() }
+        power = PowerMonitor { [weak self] onBattery in
+            guard let self else { return }
+            self.wallpaper.setPaused(self.pauseOnBattery && onBattery, reason: .battery)
+        }
+        wallpaper.setPaused(pauseOnBattery && PowerMonitor.isOnBattery(), reason: .battery)
+        wallpaper.setPaused(Settings.userPaused, reason: .user)
+
+        let ws = NSWorkspace.shared.notificationCenter
+        ws.addObserver(self, selector: #selector(screensSlept), name: NSWorkspace.screensDidSleepNotification, object: nil)
+        ws.addObserver(self, selector: #selector(screensWoke), name: NSWorkspace.screensDidWakeNotification, object: nil)
+        ws.addObserver(self, selector: #selector(screensSlept), name: NSWorkspace.sessionDidResignActiveNotification, object: nil)
+        ws.addObserver(self, selector: #selector(screensWoke), name: NSWorkspace.sessionDidBecomeActiveNotification, object: nil)
+
+        // Command-line override for testing: Loopdesk --video /path/to/file.mp4
+        let args = CommandLine.arguments
+        if let i = args.firstIndex(of: "--video"), i + 1 < args.count {
+            Settings.sourcePath = args[i + 1]
+        }
+        loadSource(preferring: Settings.currentVideoPath)
+        restartShuffleTimer()
+
+        lock.onChange = { [weak self] in DispatchQueue.main.async { self?.refreshLock() } }
+        lock.installSaverIfNeeded()
+        syncLock()
+        // Command-line control for scripting/testing: --lock-image on|off
+        if let i = args.firstIndex(of: "--lock-image"), i + 1 < args.count {
+            setLockImageEnabled(args[i + 1] == "on")
+        }
+        refresh()
+    }
+
+    @objc private func screensSlept() { wallpaper.setPaused(true, reason: .asleep) }
+    @objc private func screensWoke() { wallpaper.setPaused(false, reason: .asleep) }
+
+    // MARK: State
+
+    func refresh() {
+        currentVideo = wallpaper.currentVideo
+        isPlaying = wallpaper.isPlaying
+        loginEnabled = SMAppService.mainApp.status == .enabled
+        if let video = currentVideo {
+            let reasons = wallpaper.pauseReasons.subtracting([.noVideo])
+            let state = reasons.isEmpty ? "Playing" : "Paused (\(reasons.map(Self.label).sorted().joined(separator: ", ")))"
+            statusText = "\(state): \(video.deletingPathExtension().lastPathComponent)"
+        } else {
+            statusText = "No video chosen"
+        }
+        // Lock screen follows the home video when set to "Same as home".
+        if lockMode == .sameAsHome, currentVideo != lockSyncedHome { syncLock() }
+    }
+
+    // MARK: Lock screen + screen saver
+
+    private func syncLock() {
+        lockSyncedHome = currentVideo ?? wallpaper.currentVideo
+        lock.sync(homeVideo: lockSyncedHome)
+        refreshLock()
+    }
+
+    func refreshLock() {
+        lockMode = lock.mode
+        lockImageEnabled = lock.lockImageEnabled
+        lockVideoName = lock.lockSource(homeVideo: wallpaper.currentVideo)?.deletingPathExtension().lastPathComponent
+        saverInstalled = lock.saverInstalled
+        let choice = LockScreenManager.readSaverChoice()
+        saverSelected = choice.loopdeskSelected
+        currentSaverName = choice.currentName
+        idleMinutes = LockScreenManager.idleMinutes()
+        DispatchQueue.global(qos: .utility).async { [weak self] in
+            let delay = LockScreenManager.readLockDelay()
+            DispatchQueue.main.async { self?.lockDelay = delay }
+        }
+        if let still = lock.lockStill {
+            lockPreview = NSImage(contentsOf: still)
+        } else if let src = lock.lockSource(homeVideo: wallpaper.currentVideo) {
+            makeThumbnail(src)
+            lockPreview = thumbnails[src]
+        } else {
+            lockPreview = nil
+        }
+    }
+
+    func setLockMode(_ mode: LockScreenManager.Mode) {
+        lock.mode = mode
+        if mode == .separate, lock.separateSourcePath == nil { chooseLockVideo(); return }
+        syncLock()
+    }
+
+    func chooseLockVideo() {
+        let panel = NSOpenPanel()
+        panel.title = "Choose a lock screen video"
+        panel.allowedContentTypes = [.mpeg4Movie, .quickTimeMovie, UTType("com.apple.m4v-video") ?? .movie]
+        NSApp.activate(ignoringOtherApps: true)
+        guard panel.runModal() == .OK, let url = panel.url else {
+            if lock.separateSourcePath == nil { lock.mode = .sameAsHome }
+            syncLock()
+            return
+        }
+        setLockVideo(url)
+    }
+
+    func setLockVideo(_ url: URL) {
+        lock.separateSourcePath = url.path
+        lock.mode = .separate
+        syncLock()
+    }
+
+    func setLockImageEnabled(_ enabled: Bool) {
+        lock.setLockImage(enabled: enabled, homeVideo: wallpaper.currentVideo)
+        refreshLock()
+    }
+
+    func installSaver() {
+        lock.installSaverIfNeeded()
+        refreshLock()
+    }
+
+    func openScreenSaverSettings() {
+        LockScreenManager.openScreenSaverSettings()
+    }
+
+    func openLockScreenSettings() {
+        LockScreenManager.openLockScreenSettings()
+    }
+
+    /// Lock the Mac with the live Loopdesk screen saver. Returns false (and does nothing) when
+    /// Loopdesk isn't the selected screen saver, so the caller can explain how to select it.
+    @discardableResult
+    func lockNow() -> Bool {
+        refreshLock()
+        guard saverSelected else { return false }
+        lock.sync(homeVideo: wallpaper.currentVideo)     // make sure the saver has the current lock video
+        LockScreenManager.startScreenSaver()
+        return true
+    }
+
+    /// Button / menu / shortcut entry point: lock, or explain what's missing.
+    func lockOrExplain() {
+        if lockNow() { return }
+        let alert = NSAlert()
+        alert.messageText = "Choose Loopdesk as your screen saver first"
+        alert.informativeText = """
+        Your screen saver is \(currentSaverName ?? "not Loopdesk"). Lock with Live Wallpaper starts your \
+        screen saver, so it has to be Loopdesk.
+
+        In Wallpaper settings click “Screen Saver…”, scroll to the very bottom of the list (below the \
+        Aerials) and choose Loopdesk, then click Done.
+        """
+        alert.addButton(withTitle: "Open Wallpaper Settings")
+        alert.addButton(withTitle: "Cancel")
+        NSApp.activate(ignoringOtherApps: true)
+        if alert.runModal() == .alertFirstButtonReturn { openScreenSaverSettings() }
+    }
+
+    static func label(_ r: WallpaperController.PauseReason) -> String {
+        switch r {
+        case .user: return "by you"
+        case .battery: return "on battery"
+        case .covered: return "desktop covered"
+        case .asleep: return "display asleep"
+        case .noVideo: return "no video"
+        }
+    }
+
+    // MARK: Videos
+
+    private func loadSource(preferring path: String? = nil) {
+        videos = Settings.videosInSource()
+        videos.forEach(makeThumbnail)
+        guard !videos.isEmpty else { wallpaper.clearVideo(); return }
+        if let path, let match = videos.first(where: { $0.path == path }) {
+            wallpaper.show(video: match)
+        } else {
+            wallpaper.show(video: videos[0])
+        }
+    }
+
+    func pick(_ url: URL) { wallpaper.show(video: url) }
+
+    func nextVideo() {
+        let others = videos.filter { $0 != wallpaper.currentVideo }
+        if let pick = others.randomElement() { wallpaper.show(video: pick) }
+    }
+
+    func chooseVideo() {
+        let panel = NSOpenPanel()
+        panel.title = "Choose a wallpaper video"
+        panel.allowedContentTypes = [.mpeg4Movie, .quickTimeMovie, UTType("com.apple.m4v-video") ?? .movie]
+        panel.allowsMultipleSelection = false
+        NSApp.activate(ignoringOtherApps: true)
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        Settings.sourcePath = url.path
+        loadSource(preferring: url.path)
+    }
+
+    func chooseFolder() {
+        let panel = NSOpenPanel()
+        panel.title = "Choose a folder of wallpaper videos"
+        panel.canChooseDirectories = true
+        panel.canChooseFiles = false
+        NSApp.activate(ignoringOtherApps: true)
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        Settings.sourcePath = url.path
+        if Settings.videosInSource().isEmpty {
+            let alert = NSAlert()
+            alert.messageText = "No videos found"
+            alert.informativeText = "That folder has no .mp4, .mov or .m4v files."
+            alert.runModal()
+        }
+        loadSource()
+    }
+
+    func revealCurrent() {
+        if let url = currentVideo { NSWorkspace.shared.activateFileViewerSelecting([url]) }
+    }
+
+    private var thumbnailsInFlight: Set<URL> = []
+
+    /// Thumbnail from the clip's most visible frame (not a fixed time: many clips start on black).
+    private func makeThumbnail(_ url: URL) {
+        guard thumbnails[url] == nil, !thumbnailsInFlight.contains(url) else { return }
+        thumbnailsInFlight.insert(url)
+        Task { @MainActor [weak self] in
+            // Frames' async work runs off the main thread; we resume here on the main actor.
+            let cg = await Frames.representativeImage(of: url, maxSize: CGSize(width: 640, height: 360))
+            guard let self else { return }
+            self.thumbnailsInFlight.remove(url)
+            guard let cg else { return }
+            self.thumbnails[url] = NSImage(cgImage: cg, size: NSSize(width: cg.width, height: cg.height))
+            if self.lockPreview == nil { self.refreshLock() }
+        }
+    }
+
+    // MARK: Toggles
+
+    func togglePause() {
+        Settings.userPaused.toggle()
+        wallpaper.setPaused(Settings.userPaused, reason: .user)
+        refresh()
+    }
+
+    func setLoginEnabled(_ enabled: Bool) {
+        let service = SMAppService.mainApp
+        do {
+            if enabled { try service.register() } else { try service.unregister() }
+        } catch {
+            let alert = NSAlert()
+            alert.messageText = "Couldn't change Open at Login"
+            alert.informativeText = error.localizedDescription
+            alert.runModal()
+        }
+        refresh()
+    }
+
+    private func restartShuffleTimer() {
+        shuffleTimer?.invalidate()
+        shuffleTimer = nil
+        guard shuffleMinutes > 0 else { return }
+        shuffleTimer = Timer.scheduledTimer(withTimeInterval: TimeInterval(shuffleMinutes * 60),
+                                            repeats: true) { [weak self] _ in
+            guard let self, self.wallpaper.isPlaying else { return }
+            self.nextVideo()
+        }
+    }
+}
