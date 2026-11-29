@@ -91,7 +91,7 @@ Launch options for scripting: `--video <file>` sets the home video; `--lock-imag
 | `Sources/Loopdesk/HotKey.swift` | System-wide ⌃⌥⌘L shortcut (Carbon `RegisterEventHotKey`, no Accessibility permission needed). |
 | `Sources/Loopdesk/Settings.swift`, `Log.swift` | Saved choices and the log file. |
 | `Sources/Loopdesk/SelfTest.swift` | The `--selftest` checks. |
-| `scripts/make-icon.swift` | Draws the app icon (`Resources/AppIcon.icns`). |
+| `Resources/Logo.png` → `scripts/make-icns.sh` | The logo, turned into the app icon: `scripts/make-icon-from-image.swift` removes the background, keeps the logo's corner rounding and places it on Apple's 1024 icon grid (`Resources/AppIcon.png`), then `iconutil` builds `Resources/AppIcon.icns` (16–1024 px). The screen saver thumbnails are made from it at build time. |
 
 Loopdesk is original code built on Apple's public frameworks (AppKit, SwiftUI, AVFoundation, ScreenSaver, IOKit, ServiceManagement).
 
