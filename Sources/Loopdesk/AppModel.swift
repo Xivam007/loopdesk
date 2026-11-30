@@ -80,6 +80,14 @@ final class AppModel: ObservableObject {
         refresh()
     }
 
+    /// "Play live wallpaper while Mac is locked" (lock card). Off makes the screen saver black.
+    @Published var liveLockEnabled = Settings.liveLockEnabled {
+        didSet {
+            Settings.liveLockEnabled = liveLockEnabled
+            lock.sync(homeVideo: wallpaper.currentVideo)     // rewrites the screen saver's config
+        }
+    }
+
     @objc private func screensSlept() { wallpaper.setPaused(true, reason: .asleep) }
     @objc private func screensWoke() { wallpaper.setPaused(false, reason: .asleep) }
 
@@ -181,12 +189,22 @@ final class AppModel: ObservableObject {
         refreshLock()
         guard saverSelected else { return false }
         lock.sync(homeVideo: wallpaper.currentVideo)     // make sure the saver has the current lock video
-        LockScreenManager.startScreenSaver()
+        LockScreenManager.launchScreenSaver()
         return true
     }
 
     /// Button / menu / shortcut entry point: lock, or explain what's missing.
     func lockOrExplain() {
+        if !liveLockEnabled {
+            let alert = NSAlert()
+            alert.messageText = "Live wallpaper on the lock screen is off"
+            alert.informativeText = "Turn on “Play live wallpaper while Mac is locked” to lock with your lock video playing."
+            alert.addButton(withTitle: "Turn On and Lock")
+            alert.addButton(withTitle: "Cancel")
+            NSApp.activate(ignoringOtherApps: true)
+            guard alert.runModal() == .alertFirstButtonReturn else { return }
+            liveLockEnabled = true
+        }
         if lockNow() { return }
         let alert = NSAlert()
         alert.messageText = "Choose Loopdesk as your screen saver first"

@@ -72,17 +72,21 @@ final class LoopdeskSaverView: ScreenSaverView {
             .appendingPathComponent("Library/Application Support/Loopdesk/screensaver.json")
     }
 
-    private func configuredVideo() -> URL? {
-        guard let data = try? Data(contentsOf: Self.configURL),
-              let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-              let path = json["video"] as? String,
-              FileManager.default.isReadableFile(atPath: path)
-        else { return nil }
+    private func readConfig() -> [String: Any]? {
+        guard let data = try? Data(contentsOf: Self.configURL) else { return nil }
+        return try? JSONSerialization.jsonObject(with: data) as? [String: Any]
+    }
+
+    private func configuredVideo(_ json: [String: Any]?) -> URL? {
+        guard let path = json?["video"] as? String, FileManager.default.isReadableFile(atPath: path) else { return nil }
         return URL(fileURLWithPath: path)
     }
 
     private func loadVideo() {
-        guard let url = configuredVideo() else {
+        let json = readConfig()
+        // "Play live wallpaper while Mac is locked" switched off in Loopdesk: stay plain black.
+        if json?["enabled"] as? Bool == false { message.isHidden = true; return }
+        guard let url = configuredVideo(json) else {
             showMessage("Open Loopdesk and choose a lock screen video.")
             return
         }

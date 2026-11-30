@@ -42,11 +42,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             win.title = "Loopdesk"
             win.styleMask = [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView]
             win.titlebarAppearsTransparent = true
-            win.setContentSize(NSSize(width: 720, height: 680))
-            win.minSize = NSSize(width: 600, height: 560)
+            win.setContentSize(NSSize(width: 1040, height: 900))
+            win.contentMinSize = NSSize(width: 940, height: 640)
             win.isReleasedWhenClosed = false
             win.setFrameAutosaveName("LoopdeskMainWindow")
-            if !win.setFrameUsingName("LoopdeskMainWindow") { win.center() }
+            // Restore the last size/position, but never smaller than the two-column layout needs.
+            if !win.setFrameUsingName("LoopdeskMainWindow") || win.contentLayoutRect.width < 940 {
+                win.setContentSize(NSSize(width: 1040, height: 900))
+                win.center()
+            }
             window = win
         }
         NSApp.activate(ignoringOtherApps: true)

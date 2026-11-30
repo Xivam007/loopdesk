@@ -37,23 +37,30 @@ open ~/Applications/Loopdesk.app
 
 Open **Loopdesk** from Launchpad, Spotlight or the Dock. The window has:
 
-- **Choose Video…** / **Choose Folder…** (File menu, ⌘O / ⇧⌘O): one clip, or a folder of `.mp4`, `.mov` or `.m4v` files
-- A thumbnail grid of the folder's videos (click one to use it), **Next** (⌘N) and **Pause / Resume** (⌘P)
-- Settings: pause on battery power, pause when the desktop is covered, open at login, shuffle every 5 to 60 minutes
+- **Playback bar:** **Choose Video…** / **Choose Folder…** (File menu, ⌘O / ⇧⌘O) for one clip or a folder of `.mp4`, `.mov` or `.m4v` files, plus Show in Finder, **Next** (⌘N) and **Pause / Resume** (⌘P).
+- **Wallpaper assignments**, two cards side by side:
+  - **Home Screen:** the live desktop wallpaper, with its preview, clip name, a **Choose video…** button and a Playing / Paused badge.
+  - **Lock Screen:** what appears when your Mac is locked. **Use Home Screen video** (on by default) plays the same clip; turn it off and **Choose video…** to pick a separate one. **Play live wallpaper while Mac is locked** turns the live lock screen on or off (below).
+- **Videos in <folder>:** a thumbnail grid when you choose a folder with several clips (click one to use it).
+- **Settings:** pause on battery power, pause when the desktop is covered, open at login, shuffle every 5 to 60 minutes.
 
 Closing the window keeps the wallpaper playing. Click the Dock icon or open the app again to bring it back; quit with ⌘Q to stop the wallpaper. A menu-bar icon gives quick Pause, Next, Choose Video and Lock while the window is closed.
 
 Videos are always muted and fill the screen (edges are cropped to keep the shape). Keep them somewhere other than Desktop, Documents or Downloads, for example `~/Movies/Loopdesk`, or macOS will ask for folder access the first time.
 
-## Lock screen and screen saver
+## Live lock screen
 
-macOS only lets Apple's own Aerials move on the lock screen itself; third-party apps can set a picture there. Loopdesk therefore covers the lock screen in three ways, all using the **lock video** (the same as your home video, or a separate one you choose in the Lock Screen section):
+macOS only lets Apple's own Aerials move on the lock screen itself, so Loopdesk's live lock screen is its screen saver acting as the lock screen:
 
-1. **Lock-screen still.** "Show a still of it on the lock screen" sets a full-resolution frame of the lock video as your Mac's wallpaper picture, which the lock screen shows. Loopdesk picks the clip's most visible frame, not a black fade. Turning it off restores your previous picture.
-2. **Live screen saver.** The bundled `Loopdesk.saver` plays the lock video when your Mac is idle. Loopdesk installs it in `~/Library/Screen Savers` automatically. Select it in **System Settings → Wallpaper → Screen Saver…**: scroll to the very bottom of the list, below the Aerials, and choose **Loopdesk**.
-3. **Live lock screen.** With the Loopdesk screen saver selected and "Require password after screen saver begins" set to **Immediately** (Lock Screen settings), **Lock with Live Wallpaper** (the button, File menu, menu-bar icon, or **⌃⌥⌘L** from any app) starts the screen saver right away. Your Mac is locked while the video plays; any key or click shows the password prompt.
+1. Loopdesk installs `Loopdesk.saver` in `~/Library/Screen Savers` automatically. Select it once in **System Settings → Wallpaper → Screen Saver…**: scroll to the very bottom of the list, below the Aerials, and choose **Loopdesk**.
+2. Keep "Require password after screen saver begins" at **Immediately** (Lock Screen settings).
+3. Lock by starting the screen saver: **Lock with Live Wallpaper** (File menu, menu-bar icon, or **⌃⌥⌘L** from any app), a hot corner set to Start Screen Saver, or simply leaving the Mac idle. Your Mac is locked while the lock video plays full screen; any key or click shows the password prompt.
 
-The window shows a checklist for the screen saver and password settings. Loopdesk only reads those settings and never changes them.
+If step 1 or 2 is missing, the Lock Screen card shows an orange hint with a button that opens the right settings. Loopdesk only reads those settings and never changes them. Locking with the lock key or ⌃⌘Q shows macOS's normal lock screen with a still picture; macOS doesn't let apps play video there.
+
+With **Play live wallpaper while Mac is locked** turned off, the Loopdesk screen saver stays black.
+
+Optional: `--lock-image on` sets a full-resolution still of the lock video (its most visible frame) as your Mac's wallpaper picture, which the system lock screen shows; `--lock-image off` restores your previous picture.
 
 ## Privacy
 
@@ -65,14 +72,14 @@ Loopdesk makes no network connections and collects nothing. It reads the videos 
 
 ## Testing
 
-Loopdesk has a built-in self-test (54 checks). It drives every feature through the same code as the buttons, uses throwaway settings and a fake wallpaper setter, and leaves your real setup alone:
+Loopdesk has a built-in self-test (60 checks). It drives every feature through the same code as the buttons, uses throwaway settings and a fake wallpaper setter, and leaves your real setup alone:
 
 ```bash
 scripts/make-test-clips.sh                     # needs ffmpeg; writes test-media/selftest
 build/Loopdesk.app/Contents/MacOS/Loopdesk --selftest test-media/selftest
 ```
 
-It covers the library, playback and looping, wallpaper windows, pick/next, pause, the battery, covered, sleep and user-switch rules, shuffle, thumbnails, saved settings, bad sources, the window UI, the login item, and the lock screen: same-as-home vs separate video, the screen saver's config and video copy, the still being applied and restored, saver install, which screen saver is selected, and the lock delay.
+It covers the library, playback and looping, wallpaper windows, pick/next, pause, the battery, covered, sleep and user-switch rules, shuffle, thumbnails, saved settings, bad sources, the window UI, the login item, and the lock screen: same-as-home vs separate video, the screen saver's config and video copy, the still being applied and restored, saver install, which screen saver is selected, the lock delay, the live-lock switch, and Lock with Live Wallpaper.
 
 Launch options for scripting: `--video <file>` sets the home video; `--lock-image on|off` switches the lock-screen still.
 

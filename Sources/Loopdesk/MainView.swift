@@ -1,17 +1,30 @@
 import SwiftUI
 
-/// The main Loopdesk window: current wallpaper, library, and settings.
+/// The main Loopdesk window.
+///
+/// Layout (top to bottom):
+/// - Title, a "Playing: <clip>" status line, and the playback bar
+///   (Choose Video… / Choose Folder… on the left; Show in Finder, Next, Pause on the right)
+/// - "Wallpaper assignments": two side-by-side cards
+///     · HOME SCREEN: preview, clip name, Choose video…, Playing/Paused badge
+///     · LOCK SCREEN: preview, "Use Home Screen video" switch, "Choose a different video…" row,
+///       "Play live wallpaper while Mac is locked"
+/// - The folder's videos (only when a folder with several clips is chosen)
+/// - Settings, then the footer note
 struct MainView: View {
     @ObservedObject var model: AppModel
 
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 20) {
-                header
-                preview
-                controls
+                topBar
+                Text("Wallpaper assignments").font(.title2.bold())
+                HStack(alignment: .top, spacing: 20) {
+                    homeCard.frame(maxHeight: .infinity, alignment: .top)
+                    lockCard.frame(maxHeight: .infinity, alignment: .top)
+                }
+                .fixedSize(horizontal: false, vertical: true)      // both cards as tall as the taller one
                 if model.videos.count > 1 { library }
-                lockSection
                 settings
                 Text("Closing this window keeps your wallpaper playing. Quit Loopdesk (⌘Q) to stop it.")
                     .font(.footnote)
@@ -21,186 +34,179 @@ struct MainView: View {
             .padding(.top, 36)
             .padding(.bottom, 24)
         }
-        .frame(minWidth: 600, minHeight: 560)
-    }
-
-    // MARK: Sections
-
-    private var header: some View {
-        HStack(alignment: .firstTextBaseline) {
-            Text("Loopdesk").font(.largeTitle.bold())
-            Spacer()
-            Label(model.isPlaying ? "Playing" : "Paused",
-                  systemImage: model.isPlaying ? "play.fill" : "pause.fill")
-                .font(.callout.weight(.medium))
-                .padding(.horizontal, 10).padding(.vertical, 4)
-                .background(Capsule().fill(model.isPlaying ? Color.green.opacity(0.18) : Color.orange.opacity(0.18)))
-                .foregroundStyle(model.isPlaying ? Color.green : Color.orange)
-        }
-    }
-
-    private var lockSection: some View {
-        GroupBox {
-            HStack(alignment: .top, spacing: 16) {
-                ZStack {
-                    RoundedRectangle(cornerRadius: 10).fill(Color.black.opacity(0.85))
-                    if let image = model.lockPreview {
-                        Image(nsImage: image).resizable().aspectRatio(contentMode: .fill)
-                    } else {
-                        Image(systemName: "lock.display").font(.system(size: 28)).foregroundStyle(.secondary)
-                    }
-                }
-                .frame(width: 200, height: 112.5)          // fixed 16:9, independent of the column height
-                .clipShape(RoundedRectangle(cornerRadius: 10))
-                .overlay(RoundedRectangle(cornerRadius: 10).stroke(Color.primary.opacity(0.1)))
-
-                VStack(alignment: .leading, spacing: 10) {
-                    Picker("Video", selection: Binding(get: { model.lockMode },
-                                                        set: { model.setLockMode($0) })) {
-                        Text("Same as home screen").tag(LockScreenManager.Mode.sameAsHome)
-                        Text("Separate video").tag(LockScreenManager.Mode.separate)
-                    }
-                    .pickerStyle(.segmented)
-                    .labelsHidden()
-
-                    HStack {
-                        Text(model.lockVideoName ?? "No video")
-                            .lineLimit(1).truncationMode(.middle)
-                            .foregroundStyle(.secondary)
-                        Spacer()
-                        if model.lockMode == .separate {
-                            Button("Choose Lock Video…") { model.chooseLockVideo() }
-                        }
-                    }
-
-                    Toggle("Show a still of it on the lock screen", isOn: Binding(
-                        get: { model.lockImageEnabled }, set: { model.setLockImageEnabled($0) }))
-                    Text("Sets your Mac's wallpaper picture, which the lock screen shows. Your live home video still covers the desktop. Turning this off restores your previous picture.")
-                        .font(.caption).foregroundStyle(.secondary)
-                        .fixedSize(horizontal: false, vertical: true)
-
-                    Divider()
-
-                    Text("Live lock screen").font(.subheadline.weight(.semibold))
-
-                    // 1. Loopdesk must be the selected screen saver
-                    checkRow(ok: model.saverSelected,
-                             text: model.saverSelected ? "Loopdesk is your screen saver"
-                                 : !model.saverInstalled ? "Loopdesk screen saver isn't installed"
-                                 : "Your screen saver is \(model.currentSaverName ?? "not Loopdesk"). Click “Screen Saver…”, scroll to the very bottom (below the Aerials) and choose Loopdesk.") {
-                        if !model.saverInstalled { Button("Install") { model.installSaver() } }
-                        if !model.saverSelected { Button("Open Wallpaper Settings…") { model.openScreenSaverSettings() } }
-                    }
-
-                    // 2. It must lock as soon as the screen saver starts
-                    checkRow(ok: model.lockDelay == .immediate,
-                             text: lockDelayText) {
-                        if model.lockDelay != .immediate { Button("Lock Screen Settings…") { model.openLockScreenSettings() } }
-                    }
-
-                    HStack(spacing: 12) {
-                        Button { model.lockOrExplain() } label: {
-                            Label("Lock with Live Wallpaper", systemImage: "lock.fill")
-                        }
-                        .controlSize(.large)
-                        .buttonStyle(.borderedProminent)
-                        .disabled(model.lockVideoName == nil)
-                        Text("⌃⌥⌘L from any app").font(.caption).foregroundStyle(.secondary)
-                    }
-
-                    Text(idleText)
-                        .font(.caption).foregroundStyle(.secondary)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-            }
-            .padding(6)
-        } label: {
-            Text("Lock Screen & Screen Saver").font(.headline)
-        }
+        .frame(minWidth: 940, minHeight: 640)
         .onAppear { model.refreshLock() }
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
-            model.refreshLock()        // picks up the choice made in System Settings
+            model.refreshLock()        // picks up a screen saver chosen in System Settings
         }
     }
 
-    private var lockDelayText: String {
-        switch model.lockDelay {
-        case .immediate: return "Asks for your password as soon as the screen saver starts"
-        case .seconds(let n): return "Asks for your password only \(n) seconds after the screen saver starts. Set “Require password after screen saver begins” to Immediately."
-        case .off: return "Doesn't ask for a password after the screen saver. Turn on “Require password after screen saver begins” (Immediately)."
-        case .unknown: return "Checking your lock settings…"
-        }
-    }
+    // MARK: Top bar
 
-    private var idleText: String {
-        let idle: String
-        switch model.idleMinutes {
-        case .some(0): idle = "It won't start by itself (screen saver start time is Never)."
-        case .some(let m): idle = "It also starts by itself after \(m) minute\(m == 1 ? "" : "s") idle."
-        case .none: idle = ""
-        }
-        return "Plays your lock video full screen while the Mac is locked; any key or click brings up the password prompt (the lock screen behind it shows the still). \(idle)"
-    }
-
-    private func checkRow<Buttons: View>(ok: Bool, text: String, @ViewBuilder buttons: () -> Buttons) -> some View {
-        HStack(alignment: .top, spacing: 8) {
-            Image(systemName: ok ? "checkmark.circle.fill" : "exclamationmark.circle.fill")
-                .foregroundStyle(ok ? Color.green : Color.orange)
-            Text(text).fixedSize(horizontal: false, vertical: true)
-            Spacer(minLength: 8)
-            buttons()
-        }
-    }
-
-    private var preview: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Text("Home Screen").font(.headline)
-            ZStack {
-                RoundedRectangle(cornerRadius: 14).fill(Color.black.opacity(0.85))
-                if let url = model.currentVideo, let image = model.thumbnails[url] {
-                    Image(nsImage: image)
-                        .resizable()
-                        .aspectRatio(contentMode: .fill)
-                } else {
-                    VStack(spacing: 8) {
-                        Image(systemName: "film.stack").font(.system(size: 40))
-                        Text("Choose a video to use as your wallpaper")
-                    }
-                    .foregroundStyle(.secondary)
-                }
-            }
-            .aspectRatio(16 / 9, contentMode: .fit)
-            .clipShape(RoundedRectangle(cornerRadius: 14))
-            .overlay(RoundedRectangle(cornerRadius: 14).stroke(Color.primary.opacity(0.1)))
-
+    private var topBar: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text("Loopdesk").font(.largeTitle.bold())
             Text(model.statusText)
                 .font(.callout)
                 .foregroundStyle(.secondary)
                 .lineLimit(1)
                 .truncationMode(.middle)
+            HStack(spacing: 10) {
+                Button { model.chooseVideo() } label: { Label("Choose Video…", systemImage: "film") }
+                Button { model.chooseFolder() } label: { Label("Choose Folder…", systemImage: "folder") }
+                Spacer()
+                Button { model.revealCurrent() } label: { Image(systemName: "magnifyingglass") }
+                    .help("Show video in Finder")
+                    .disabled(model.currentVideo == nil)
+                Button { model.nextVideo() } label: { Label("Next", systemImage: "forward.fill") }
+                    .disabled(model.videos.count < 2)
+                Button { model.togglePause() } label: {
+                    Label(model.userPaused ? "Resume" : "Pause",
+                          systemImage: model.userPaused ? "play.fill" : "pause.fill")
+                }
+                .keyboardShortcut(.defaultAction)
+                .disabled(model.currentVideo == nil)
+            }
+            .controlSize(.large)
         }
     }
 
-    private var controls: some View {
-        HStack(spacing: 10) {
-            Button { model.chooseVideo() } label: { Label("Choose Video…", systemImage: "film") }
-            Button { model.chooseFolder() } label: { Label("Choose Folder…", systemImage: "folder") }
-            Spacer()
-            if model.currentVideo != nil {
-                Button { model.revealCurrent() } label: { Image(systemName: "magnifyingglass") }
-                    .help("Show video in Finder")
+    // MARK: Cards
+
+    private func card<Content: View>(icon: String, title: String, subtitle: String,
+                                     @ViewBuilder badge: () -> some View = { EmptyView() },
+                                     @ViewBuilder content: () -> Content) -> some View {
+        VStack(alignment: .leading, spacing: 14) {
+            HStack(alignment: .center, spacing: 14) {
+                Image(systemName: icon)
+                    .font(.system(size: 30, weight: .regular))
+                    .foregroundStyle(Color.accentColor)
+                    .frame(width: 40)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(title).font(.headline.weight(.bold))
+                    Text(subtitle).font(.subheadline).foregroundStyle(.secondary)
+                }
+                Spacer(minLength: 8)
+                badge()
             }
-            Button { model.nextVideo() } label: { Label("Next", systemImage: "forward.fill") }
-                .disabled(model.videos.count < 2)
-            Button { model.togglePause() } label: {
-                Label(model.userPaused ? "Resume" : "Pause",
-                      systemImage: model.userPaused ? "play.fill" : "pause.fill")
-            }
-            .keyboardShortcut(.defaultAction)
-            .disabled(model.currentVideo == nil)
+            Divider()
+            content()
         }
-        .controlSize(.large)
+        .padding(20)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .background(RoundedRectangle(cornerRadius: 14).fill(Color.primary.opacity(0.035)))
+        .overlay(RoundedRectangle(cornerRadius: 14).stroke(Color.primary.opacity(0.10)))
     }
+
+    private func previewImage(_ image: NSImage?, placeholder: String, maxWidth: CGFloat) -> some View {
+        ZStack {
+            RoundedRectangle(cornerRadius: 12).fill(Color.black.opacity(0.85))
+            if let image {
+                Image(nsImage: image).resizable().aspectRatio(contentMode: .fill)
+            } else {
+                Image(systemName: placeholder).font(.system(size: 34)).foregroundStyle(.secondary)
+            }
+        }
+        .aspectRatio(16 / 9, contentMode: .fit)
+        .frame(maxWidth: maxWidth)
+        .clipShape(RoundedRectangle(cornerRadius: 12))
+        .overlay(RoundedRectangle(cornerRadius: 12).stroke(Color.primary.opacity(0.12)))
+        .frame(maxWidth: .infinity)                       // centred in the card
+    }
+
+    private var homeCard: some View {
+        card(icon: "display", title: "HOME SCREEN", subtitle: "Live desktop wallpaper", badge: {
+            Label(model.isPlaying ? "Playing" : "Paused", systemImage: model.isPlaying ? "play.fill" : "pause.fill")
+                .font(.callout.weight(.medium))
+                .padding(.horizontal, 12).padding(.vertical, 6)
+                .background(RoundedRectangle(cornerRadius: 8)
+                    .fill(model.isPlaying ? Color.green.opacity(0.18) : Color.orange.opacity(0.18)))
+                .foregroundStyle(model.isPlaying ? Color.green : Color.orange)
+        }) {
+            previewImage(model.currentVideo.flatMap { model.thumbnails[$0] }, placeholder: "film.stack", maxWidth: 340)
+            HStack {
+                Text(model.currentVideo?.deletingPathExtension().lastPathComponent ?? "No video chosen")
+                    .font(.title3)
+                    .lineLimit(1).truncationMode(.middle)
+                    .foregroundStyle(model.currentVideo == nil ? .secondary : .primary)
+                Spacer(minLength: 12)
+                Button("Choose video…") { model.chooseVideo() }
+                    .buttonStyle(.borderedProminent)
+                    .controlSize(.large)
+            }
+        }
+    }
+
+    private var lockCard: some View {
+        card(icon: "lock", title: "LOCK SCREEN", subtitle: "Choose what appears when your Mac is locked") {
+            previewImage(model.lockPreview, placeholder: "lock.display", maxWidth: 300)
+
+            // Which video the lock screen uses
+            VStack(spacing: 0) {
+                HStack {
+                    Text("Use Home Screen video")
+                    Spacer()
+                    Toggle("", isOn: Binding(get: { model.lockMode == .sameAsHome },
+                                             set: { model.setLockMode($0 ? .sameAsHome : .separate) }))
+                        .toggleStyle(.switch)
+                        .labelsHidden()
+                }
+                .padding(.horizontal, 14).padding(.vertical, 10)
+                Divider().padding(.leading, 14)
+                HStack {
+                    let separate = model.lockMode == .separate
+                    Text(separate ? (model.lockVideoName ?? "No video chosen") : "Choose a different video…")
+                        .lineLimit(1).truncationMode(.middle)
+                        .foregroundStyle(separate ? .primary : .secondary)
+                    Spacer(minLength: 12)
+                    Button("Choose video…") { model.chooseLockVideo() }
+                        .disabled(!separate)
+                }
+                .padding(.horizontal, 14).padding(.vertical, 8)
+            }
+            .background(RoundedRectangle(cornerRadius: 10).fill(Color.primary.opacity(0.05)))
+
+            // Live playback while locked
+            VStack(alignment: .leading, spacing: 4) {
+                Toggle("Play live wallpaper while Mac is locked", isOn: $model.liveLockEnabled)
+                Text("The lock screen plays this video full screen while your Mac is locked. Any key or click reveals the password prompt.")
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(.leading, 20)
+            }
+            if model.liveLockEnabled { setupHint }
+        }
+    }
+
+    /// Shown only when something stops the live lock from working (otherwise hidden, as in the design).
+    @ViewBuilder private var setupHint: some View {
+        if !model.saverInstalled {
+            hint("The Loopdesk screen saver isn't installed.", button: "Install") { model.installSaver() }
+        } else if !model.saverSelected {
+            hint("To play it, choose Loopdesk as your screen saver: Wallpaper settings → Screen Saver… → bottom of the list.",
+                 button: "Set Up…") { model.openScreenSaverSettings() }
+        } else if case .seconds = model.lockDelay {
+            hint("Set “Require password after screen saver begins” to Immediately so your Mac locks while it plays.",
+                 button: "Lock Screen Settings…") { model.openLockScreenSettings() }
+        } else if model.lockDelay == .off {
+            hint("Turn on “Require password after screen saver begins” so your Mac locks while it plays.",
+                 button: "Lock Screen Settings…") { model.openLockScreenSettings() }
+        }
+    }
+
+    private func hint(_ text: String, button: String, action: @escaping () -> Void) -> some View {
+        HStack(alignment: .top, spacing: 8) {
+            Image(systemName: "exclamationmark.circle.fill").foregroundStyle(.orange)
+            Text(text).font(.callout).fixedSize(horizontal: false, vertical: true)
+            Spacer(minLength: 8)
+            Button(button, action: action)
+        }
+        .padding(10)
+        .background(RoundedRectangle(cornerRadius: 8).fill(Color.orange.opacity(0.10)))
+    }
+
+    // MARK: Folder library
 
     private var library: some View {
         VStack(alignment: .leading, spacing: 10) {
@@ -237,11 +243,14 @@ struct MainView: View {
         .contentShape(Rectangle())
     }
 
+    // MARK: Settings
+
     private var settings: some View {
-        GroupBox {
-            VStack(alignment: .leading, spacing: 10) {
+        VStack(alignment: .leading, spacing: 10) {
+            Text("Settings").font(.title3.bold()).padding(.leading, 14)
+            VStack(alignment: .leading, spacing: 12) {
                 Toggle("Pause on battery power", isOn: $model.pauseOnBattery)
-                Toggle("Pause when the desktop is covered (full-screen apps)", isOn: $model.pauseWhenCovered)
+                Toggle("Pause when desktop is covered (full-screen apps)", isOn: $model.pauseWhenCovered)
                 Toggle("Open at login", isOn: Binding(get: { model.loginEnabled },
                                                      set: { model.setLoginEnabled($0) }))
                 Picker("Shuffle videos", selection: $model.shuffleMinutes) {
@@ -251,13 +260,12 @@ struct MainView: View {
                     Text("Every 30 minutes").tag(30)
                     Text("Every hour").tag(60)
                 }
-                .frame(maxWidth: 320)
-                .disabled(model.videos.count < 2)
+                .frame(maxWidth: 300)
             }
+            .padding(20)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(6)
-        } label: {
-            Text("Settings").font(.headline)
+            .background(RoundedRectangle(cornerRadius: 14).fill(Color.primary.opacity(0.035)))
+            .overlay(RoundedRectangle(cornerRadius: 14).stroke(Color.primary.opacity(0.10)))
         }
     }
 }

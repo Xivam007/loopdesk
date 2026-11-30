@@ -120,8 +120,9 @@ final class LockScreenManager {
     }
 
     private func writeSaverConfig(video: URL?) {
-        var json: [String: Any] = ["updated": ISO8601DateFormatter().string(from: Date())]
-        if let video { json["video"] = video.path }
+        var json: [String: Any] = ["updated": ISO8601DateFormatter().string(from: Date()),
+                                   "enabled": Settings.liveLockEnabled]
+        if let video, Settings.liveLockEnabled { json["video"] = video.path }
         if let data = try? JSONSerialization.data(withJSONObject: json, options: [.prettyPrinted, .sortedKeys]) {
             try? data.write(to: Self.baseDir.appendingPathComponent("screensaver.json"), options: .atomic)
         }
@@ -269,8 +270,14 @@ final class LockScreenManager {
             return first.prefix(1).uppercased() + first.dropFirst()
         }
 
-        // The all-displays entry is what applies; fall back to any per-display entry.
-        let primary = idles.first { $0.path == "/AllSpacesAndDisplays" } ?? idles[0]
+        // macOS keeps one Idle entry for all displays, or per display / per Space (older ones linger
+        // after a change). The current choice is the most recently saved entry.
+        func lastSet(_ idle: [String: Any]) -> Date { idle["LastSet"] as? Date ?? .distantPast }
+        let primary = idles.max { a, b in
+            let (da, db) = (lastSet(a.idle), lastSet(b.idle))
+            if da != db { return da < db }
+            return a.path != "/AllSpacesAndDisplays" && b.path == "/AllSpacesAndDisplays"   // tie: prefer all-displays
+        }!
         guard let c = choice(primary.idle) else { return SaverChoice() }
         return SaverChoice(loopdeskSelected: mentionsLoopdesk(c), currentName: name(c))
     }
@@ -283,12 +290,33 @@ final class LockScreenManager {
 
     /// Starts the selected screen saver now. With "require password immediately" this locks the Mac
     /// while the Loopdesk screen saver plays the lock video.
+    /// Swappable for the self-test so it never really starts the screen saver.
+    static var launchScreenSaver: () -> Void = { startScreenSaver() }
+    static var isScreenSaverRunning: () -> Bool = {
+        !NSRunningApplication.runningApplications(withBundleIdentifier: "com.apple.ScreenSaver.Engine").isEmpty
+    }
+
+    /// macOS's own "start the screen saver now" (login.framework, the path the idle timer uses).
+    /// Unlike launching ScreenSaverEngine.app, it also works while the Mac is already locked: the
+    /// login window shows the screen saver above the lock screen. Private, so looked up at run time.
+    private static let sacStartNow: (@convention(c) () -> Int32)? = {
+        guard let h = dlopen("/System/Library/PrivateFrameworks/login.framework/Versions/A/login", RTLD_LAZY),
+              let sym = dlsym(h, "SACScreenSaverStartNow") else { return nil }
+        return unsafeBitCast(sym, to: (@convention(c) () -> Int32).self)
+    }()
+
     static func startScreenSaver() {
+        if let start = sacStartNow {
+            let result = start()
+            Log.write("screen saver started via login window (result \(result))")
+            return
+        }
+        // Fallback if a future macOS drops that function: launch the screen saver app.
         let config = NSWorkspace.OpenConfiguration()
         config.activates = true
         NSWorkspace.shared.openApplication(at: screenSaverEngine, configuration: config) { _, error in
             if let error { Log.write("screen saver start failed: \(error.localizedDescription)") }
-            else { Log.write("screen saver started (live lock)") }
+            else { Log.write("screen saver started via ScreenSaverEngine.app") }
         }
     }
 

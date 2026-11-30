@@ -35,6 +35,13 @@ enum Settings {
         set { d.set(newValue, forKey: "pauseWhenCovered") }
     }
 
+    /// "Play live wallpaper while Mac is locked": the Loopdesk screen saver plays the lock video.
+    /// Off: the screen saver stays black.
+    static var liveLockEnabled: Bool {
+        get { d.object(forKey: "liveLockEnabled") as? Bool ?? true }
+        set { d.set(newValue, forKey: "liveLockEnabled") }
+    }
+
     static var userPaused: Bool {
         get { d.bool(forKey: "userPaused") }
         set { d.set(newValue, forKey: "userPaused") }

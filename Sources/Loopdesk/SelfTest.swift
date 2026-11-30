@@ -8,6 +8,7 @@ import SwiftUI
 /// with a throwaway settings domain, then prints PASS/FAIL lines and exits (status 1 on any failure).
 /// The folder must hold at least 3 short clips (.mp4/.mov/.m4v) plus any non-video file.
 final class SelfTestDelegate: NSObject, NSApplicationDelegate {
+    static var saverLaunches = 0
     private var passed = 0
     private var failed: [String] = []
 
@@ -52,6 +53,8 @@ final class SelfTestDelegate: NSObject, NSApplicationDelegate {
         LockScreenManager.saverInstallDir = tmp.appendingPathComponent("Screen Savers")
         var applied: [String] = []
         LockScreenManager.applyDesktopImage = { url, _ in applied.append(url.path) }
+        // Never start the real screen saver (it would lock this Mac): count launches instead.
+        LockScreenManager.launchScreenSaver = { SelfTestDelegate.saverLaunches += 1 }
 
         let model = AppModel()
         let wp = model.wallpaper
@@ -280,6 +283,18 @@ final class SelfTestDelegate: NSObject, NSApplicationDelegate {
         check("saver choice: Loopdesk detected", c2.loopdeskSelected && c2.currentName == "Loopdesk")
         let c3 = LockScreenManager.readSaverChoice(store: store(idle: otherApp, desktop: lockStillDesktop))
         check("saver choice: lock still on the desktop doesn't count as the saver", !c3.loopdeskSelected)
+        // Per-display store (all-displays entry empty): the newest entry wins over stale Space entries
+        let perDisplay: [String: Any] = [
+            "AllSpacesAndDisplays": "$null",
+            "Spaces": ["OLD-SPACE": ["Default": ["Idle": ["LastSet": Date(timeIntervalSince1970: 1_000),
+                                                           "Content": ["Choices": [otherApp]]]]]],
+            "Displays": ["DISPLAY-1": ["Idle": ["LastSet": Date(timeIntervalSince1970: 2_000),
+                                                "Content": ["Choices": [loopSaver]]]]],
+        ]
+        let perDisplayURL = LockScreenManager.baseDir.appendingPathComponent("store-per-display.plist")
+        try! PropertyListSerialization.data(fromPropertyList: perDisplay, format: .binary, options: 0).write(to: perDisplayURL)
+        check("saver choice: newest per-display entry wins over stale ones",
+              LockScreenManager.readSaverChoice(store: perDisplayURL).loopdeskSelected)
         let real = LockScreenManager.readSaverChoice()
         check("saver choice: your real setting is readable", real.currentName != nil, "current: \(real.currentName ?? "nil")")
 
@@ -291,6 +306,27 @@ final class SelfTestDelegate: NSObject, NSApplicationDelegate {
         let delay = LockScreenManager.readLockDelay()
         check("lock delay: your real setting is readable", delay != .unknown, "\(delay)")
         check("screen saver engine present", FileManager.default.fileExists(atPath: LockScreenManager.screenSaverEngine.path))
+
+        // "Play live wallpaper while Mac is locked" (saver config) and Lock with Live Wallpaper
+        func configJSON() -> [String: Any]? {
+            guard let data = try? Data(contentsOf: config) else { return nil }
+            return try? JSONSerialization.jsonObject(with: data) as? [String: Any]
+        }
+        model.liveLockEnabled = false
+        check("live lock off: screen saver gets no video (stays black)",
+              configJSON()?["enabled"] as? Bool == false && configJSON()?["video"] == nil)
+        model.liveLockEnabled = true
+        check("live lock on: screen saver gets the lock video",
+              configJSON()?["enabled"] as? Bool == true && configVideo() != nil)
+        check("live lock: setting saved", Settings.d.object(forKey: "liveLockEnabled") as? Bool == true)
+        let realStore = LockScreenManager.wallpaperStore
+        LockScreenManager.wallpaperStore = store(idle: loopSaver)
+        SelfTestDelegate.saverLaunches = 0
+        check("lock now: starts the screen saver when Loopdesk is selected", model.lockNow() && SelfTestDelegate.saverLaunches == 1)
+        LockScreenManager.wallpaperStore = store(idle: otherApp)
+        check("lock now: refuses when another app's saver is selected", !model.lockNow() && SelfTestDelegate.saverLaunches == 1)
+        LockScreenManager.wallpaperStore = realStore
+        model.refreshLock()
 
         model.setLockMode(.sameAsHome)
         check("back to same as home", model.lockMode == .sameAsHome && model.lockVideoName == model.currentVideo?.deletingPathExtension().lastPathComponent)
