@@ -1,6 +1,7 @@
 #!/bin/sh
 # Builds Loopdesk.app (with the Loopdesk.saver screen saver inside) into ./build.
 #   --install  also copies the app to ~/Applications and the saver to ~/Library/Screen Savers
+#   --release  also makes build/Loopdesk-<version>.zip and .dmg (+ .sha256) for a GitHub release
 set -e
 cd "$(dirname "$0")"
 
@@ -95,4 +96,15 @@ if [ "$1" = "--release" ]; then
   ditto -c -k --keepParent "$APP" "$ZIP"
   shasum -a 256 "$ZIP" | tee "$ZIP.sha256"
   echo "Release archive: $ZIP"
+
+  # Disk image with only Loopdesk.app in it (compressed, read-only).
+  DMG="build/Loopdesk-$VERSION.dmg"
+  STAGE="build/dmg-stage"
+  rm -rf "$STAGE" "$DMG"
+  mkdir -p "$STAGE"
+  ditto "$APP" "$STAGE/Loopdesk.app"
+  hdiutil create -volname "Loopdesk" -srcfolder "$STAGE" -fs HFS+ -format UDZO -ov "$DMG" >/dev/null
+  rm -rf "$STAGE"
+  shasum -a 256 "$DMG" | tee "$DMG.sha256"
+  echo "Release disk image: $DMG"
 fi

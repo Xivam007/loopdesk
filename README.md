@@ -16,7 +16,10 @@ Requires **macOS 14 Sonoma or later**, on Apple Silicon or Intel.
 
 ### Download
 
-Get `Loopdesk-<version>.zip` from the [Releases](../../releases) page, unzip it and move **Loopdesk.app** to Applications.
+From the [Releases](../../releases/latest) page, download **one** of the two files (same app):
+
+- **`Loopdesk-<version>.dmg`**: open the disk image, drag **Loopdesk.app** to Applications, then eject it.
+- **`Loopdesk-<version>.zip`**: unzip it and move **Loopdesk.app** to Applications.
 
 Release builds are not notarized by Apple yet, so the first time you open Loopdesk macOS says it can't verify the developer. To open it anyway: **right-click Loopdesk.app → Open → Open**, or go to System Settings → Privacy & Security and click **Open Anyway**. You only need to do this once.
 
@@ -31,7 +34,7 @@ cd loopdesk
 open ~/Applications/Loopdesk.app
 ```
 
-`./build-app.sh` alone only builds into `build/`. `./build-app.sh --release` also makes `build/Loopdesk-<version>.zip` and its SHA-256 for a GitHub release.
+`./build-app.sh` alone only builds into `build/`. `./build-app.sh --release` also makes `build/Loopdesk-<version>.zip` and `.dmg` (each with its SHA-256) for a GitHub release.
 
 ## Using it
 

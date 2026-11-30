@@ -12,5 +12,5 @@
 1. Bump `VERSION` in `build-app.sh`.
 2. `scripts/make-test-clips.sh` and run the self-test (all checks must pass):
    `build/Loopdesk.app/Contents/MacOS/Loopdesk --selftest test-media/selftest`
-3. `./build-app.sh --release` → `build/Loopdesk-<version>.zip` and `.sha256`.
-4. Create a GitHub release tagged `v<version>`, attach the zip, and paste the SHA-256 into the notes.
+3. `./build-app.sh --release` → `build/Loopdesk-<version>.zip` and `.dmg`, each with a `.sha256`.
+4. Create a GitHub release tagged `v<version>`, attach the zip and the dmg, and paste both SHA-256s into the notes.
