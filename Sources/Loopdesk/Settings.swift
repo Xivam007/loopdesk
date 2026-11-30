@@ -20,9 +20,41 @@ enum Settings {
     }
 
     /// Minutes between automatic video changes in folder mode. 0 = never.
+    /// Minutes between automatic wallpaper changes. 0 = off, -1 = after each video plays through.
     static var shuffleMinutes: Int {
         get { d.object(forKey: "shuffleMinutes") as? Int ?? 0 }
         set { d.set(newValue, forKey: "shuffleMinutes") }
+    }
+    static let afterEachVideo = -1
+
+    /// Wallpaper Playlist: up to 5 video paths, in playback order.
+    static var playlistPaths: [String] {
+        get { d.stringArray(forKey: "playlistPaths") ?? [] }
+        set { d.set(newValue, forKey: "playlistPaths") }
+    }
+    /// Playlist plays in random order instead of the arranged order.
+    static var playlistRandom: Bool {
+        get { d.bool(forKey: "playlistRandom") }
+        set { d.set(newValue, forKey: "playlistRandom") }
+    }
+
+    // Lock Screen shuffle: a completely separate schedule, playlist and order (same meanings as above).
+    static var lockShuffleMinutes: Int {
+        get { d.object(forKey: "lockShuffleMinutes") as? Int ?? 0 }
+        set { d.set(newValue, forKey: "lockShuffleMinutes") }
+    }
+    static var lockPlaylistPaths: [String] {
+        get { d.stringArray(forKey: "lockPlaylistPaths") ?? [] }
+        set { d.set(newValue, forKey: "lockPlaylistPaths") }
+    }
+    static var lockPlaylistRandom: Bool {
+        get { d.bool(forKey: "lockPlaylistRandom") }
+        set { d.set(newValue, forKey: "lockPlaylistRandom") }
+    }
+    /// Which screen the shuffle interface was last showing ("home" or "lock").
+    static var shuffleTarget: String {
+        get { d.string(forKey: "shuffleTarget") ?? "home" }
+        set { d.set(newValue, forKey: "shuffleTarget") }
     }
 
     static var pauseOnBattery: Bool {

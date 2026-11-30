@@ -146,7 +146,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         menu.addItem(.separator())
         addItem(menu, "Open Loopdesk…", #selector(showWindow))
         addItem(menu, model.userPaused ? "Resume" : "Pause", #selector(togglePause))
-        if model.videos.count > 1 { addItem(menu, "Next Video", #selector(nextVideo)) }
+        if model.canGoNext { addItem(menu, "Next Video", #selector(nextVideo)) }
         addItem(menu, "Choose Video…", #selector(chooseVideo))
         addItem(menu, "Lock with Live Wallpaper  ⌃⌥⌘L", #selector(lockNow))
         menu.addItem(.separator())

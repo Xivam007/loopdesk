@@ -46,6 +46,9 @@ final class WallpaperController {
     private(set) var pauseReasons: Set<PauseReason> = [.noVideo]
     private(set) var currentVideo: URL?
     var onStateChange: (() -> Void)?
+    /// Called each time the current video finishes one play-through (for "After each video plays").
+    var onLoop: (() -> Void)?
+    private var loopObservation: NSKeyValueObservation?
 
     init() {
         player.isMuted = true                       // wallpapers are always silent
@@ -61,8 +64,15 @@ final class WallpaperController {
 
     func show(video url: URL) {
         let item = AVPlayerItem(asset: AVURLAsset(url: url))
+        loopObservation = nil
+        looper?.disableLooping()          // detach the previous looper before reusing the player
+        looper = nil
         player.removeAllItems()
         looper = AVPlayerLooper(player: player, templateItem: item)
+        loopObservation = looper?.observe(\.loopCount, options: [.new]) { [weak self] l, _ in
+            guard l.loopCount > 0 else { return }
+            DispatchQueue.main.async { self?.onLoop?() }
+        }
         currentVideo = url
         Settings.currentVideoPath = url.path
         setPaused(false, reason: .noVideo)

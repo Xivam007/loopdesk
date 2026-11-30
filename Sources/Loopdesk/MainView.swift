@@ -15,6 +15,7 @@ struct MainView: View {
     @ObservedObject var model: AppModel
 
     var body: some View {
+        ScrollViewReader { scroller in
         ScrollView {
             VStack(alignment: .leading, spacing: 20) {
                 topBar
@@ -29,10 +30,18 @@ struct MainView: View {
                 Text("Closing this window keeps your wallpaper playing. Quit Loopdesk (⌘Q) to stop it.")
                     .font(.footnote)
                     .foregroundStyle(.secondary)
+                    .id("bottom")
             }
             .padding(.horizontal, 24)
             .padding(.top, 36)
             .padding(.bottom, 24)
+        }
+        .onAppear {
+            // Launch option for screenshots/tests: open scrolled down to the playlist.
+            if CommandLine.arguments.contains("--scroll-to-playlist") {
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { scroller.scrollTo("bottom", anchor: .bottom) }
+            }
+        }
         }
         .frame(minWidth: 940, minHeight: 640)
         .onAppear { model.refreshLock() }
@@ -59,7 +68,7 @@ struct MainView: View {
                     .help("Show video in Finder")
                     .disabled(model.currentVideo == nil)
                 Button { model.nextVideo() } label: { Label("Next", systemImage: "forward.fill") }
-                    .disabled(model.videos.count < 2)
+                    .disabled(!model.canGoNext)
                 Button { model.togglePause() } label: {
                     Label(model.userPaused ? "Resume" : "Pause",
                           systemImage: model.userPaused ? "play.fill" : "pause.fill")
@@ -259,14 +268,32 @@ struct MainView: View {
                         .font(.callout).foregroundStyle(.secondary)
                         .padding(.leading, 20)
                 }
-                Picker("Shuffle videos", selection: $model.shuffleMinutes) {
+                Divider().padding(.vertical, 2)
+                HStack(spacing: 12) {
+                    Text("Shuffle for")
+                    Picker("Shuffle for", selection: $model.shuffleTarget) {
+                        Label("Home Screen", systemImage: "display").tag(AppModel.ScreenTarget.home)
+                        Label("Lock Screen", systemImage: "lock").tag(AppModel.ScreenTarget.lock)
+                    }
+                    .pickerStyle(.segmented)
+                    .labelsHidden()
+                    .frame(maxWidth: 320)
+                }
+                Picker("Shuffle videos", selection: Binding(get: { model.shuffleMinutes(for: model.shuffleTarget) },
+                                                            set: { model.setShuffleMinutes($0, for: model.shuffleTarget) })) {
                     Text("Off").tag(0)
+                    Divider()
+                    Text("Every minute").tag(1)
                     Text("Every 5 minutes").tag(5)
                     Text("Every 15 minutes").tag(15)
                     Text("Every 30 minutes").tag(30)
                     Text("Every hour").tag(60)
+                    Divider()
+                    Text("After each video plays").tag(Settings.afterEachVideo)
                 }
-                .frame(maxWidth: 300)
+                .frame(maxWidth: 320)
+                PlaylistView(model: model, target: model.shuffleTarget)
+                    .id(model.shuffleTarget)          // fresh hover/drag state when switching screens
             }
             .padding(20)
             .frame(maxWidth: .infinity, alignment: .leading)

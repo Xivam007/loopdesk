@@ -4,7 +4,7 @@
 set -e
 cd "$(dirname "$0")"
 
-VERSION="0.5.1"
+VERSION="0.7.0"
 APP="build/Loopdesk.app"
 SAVER="build/Loopdesk.saver"
 

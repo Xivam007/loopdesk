@@ -60,23 +60,62 @@ final class LockScreenManager {
         switch mode {
         case .sameAsHome: return homeVideo
         case .separate:
-            guard let p = separateSourcePath, FileManager.default.fileExists(atPath: p) else { return nil }
-            return URL(fileURLWithPath: p)
+            if let p = separateSourcePath, FileManager.default.fileExists(atPath: p) { return URL(fileURLWithPath: p) }
+            // No single lock video chosen (or it's gone): start with the first lock-playlist video.
+            return Settings.lockPlaylistPaths.first { FileManager.default.fileExists(atPath: $0) }
+                .map { URL(fileURLWithPath: $0) }
         }
+    }
+
+    /// The lock playlist the screen saver rotates through, when that applies: separate lock video,
+    /// live lock on, and a Lock Screen shuffle schedule set. Otherwise empty (one video, no rotation).
+    func lockRotationSources() -> [URL] {
+        guard mode == .separate, Settings.liveLockEnabled, Settings.lockShuffleMinutes != 0 else { return [] }
+        return Settings.lockPlaylistPaths.filter { FileManager.default.fileExists(atPath: $0) }
+            .map { URL(fileURLWithPath: $0) }
+    }
+
+    /// Copies the lock playlist into Loopdesk's folder (the sandboxed screen saver can't read
+    /// Downloads, Documents or Desktop), reusing copies that are still current and removing stale ones.
+    private func syncPlaylistCopies(_ sources: [URL]) -> [URL: URL] {
+        let fm = FileManager.default
+        let dir = Self.baseDir.appendingPathComponent("lock-playlist")
+        try? fm.createDirectory(at: dir, withIntermediateDirectories: true)
+        var map: [URL: URL] = [:]
+        for src in sources {
+            let attrs = try? fm.attributesOfItem(atPath: src.path)
+            let size = attrs?[.size] as? Int ?? 0
+            let mtime = Int((attrs?[.modificationDate] as? Date)?.timeIntervalSince1970 ?? 0)
+            let dest = dir.appendingPathComponent("\(size)-\(mtime)-\(src.lastPathComponent)")
+            if !fm.fileExists(atPath: dest.path) {
+                do { try fm.copyItem(at: src, to: dest) }
+                catch { Log.write("lock playlist copy failed: \(error.localizedDescription)"); continue }
+            }
+            map[src] = dest
+        }
+        let keep = Set(map.values.map(\.lastPathComponent))
+        for old in (try? fm.contentsOfDirectory(at: dir, includingPropertiesForKeys: nil)) ?? []
+        where !keep.contains(old.lastPathComponent) { try? fm.removeItem(at: old) }
+        return map
     }
 
     /// Copies the lock video, writes the saver config and (if enabled) updates the lock-screen still.
     func sync(homeVideo: URL?) {
         try? FileManager.default.createDirectory(at: Self.baseDir, withIntermediateDirectories: true)
         guard let source = lockSource(homeVideo: homeVideo) else {
-            writeSaverConfig(video: nil)
+            _ = syncPlaylistCopies([])
+            writeSaverConfig(video: nil, playlist: [])
             lockVideoCopy = nil
             onChange?()
             return
         }
         let copy = copyIfNeeded(source)
         lockVideoCopy = copy
-        writeSaverConfig(video: copy)
+        let rotation = lockRotationSources()
+        let copies = syncPlaylistCopies(rotation)
+        let playlistCopies = rotation.compactMap { copies[$0] }
+        // Start on the lock video's playlist copy when it's in the playlist, so rotation continues from it.
+        writeSaverConfig(video: copies[source] ?? copy, playlist: playlistCopies)
         stillGeneration += 1
         let generation = stillGeneration
         if lockImageEnabled, let copy {
@@ -119,10 +158,18 @@ final class LockScreenManager {
         }
     }
 
-    private func writeSaverConfig(video: URL?) {
+    /// `{"enabled", "video", "playlist": [paths], "intervalMinutes", "afterEach", "random"}`.
+    /// The screen saver plays `video`, then rotates through `playlist` on the Lock Screen schedule.
+    private func writeSaverConfig(video: URL?, playlist: [URL]) {
         var json: [String: Any] = ["updated": ISO8601DateFormatter().string(from: Date()),
                                    "enabled": Settings.liveLockEnabled]
         if let video, Settings.liveLockEnabled { json["video"] = video.path }
+        if Settings.liveLockEnabled, !playlist.isEmpty {
+            json["playlist"] = playlist.map(\.path)
+            json["intervalMinutes"] = max(Settings.lockShuffleMinutes, 0)
+            json["afterEach"] = Settings.lockShuffleMinutes == Settings.afterEachVideo
+            json["random"] = Settings.lockPlaylistRandom
+        }
         if let data = try? JSONSerialization.data(withJSONObject: json, options: [.prettyPrinted, .sortedKeys]) {
             try? data.write(to: Self.baseDir.appendingPathComponent("screensaver.json"), options: .atomic)
         }

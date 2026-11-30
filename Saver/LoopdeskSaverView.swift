@@ -14,6 +14,15 @@ final class LoopdeskSaverView: ScreenSaverView {
     private let message = CATextLayer()
     private var stopObserver: NSObjectProtocol?
 
+    // Lock Screen shuffle (from Loopdesk's config): rotate through `rotation` while running.
+    private var rotation: [URL] = []
+    private var rotationIndex = -1                 // -1: the start video isn't in the playlist
+    private var intervalMinutes = 0
+    private var afterEach = false
+    private var randomOrder = false
+    private var rotationTimer: Timer?
+    private var loopObservation: NSKeyValueObservation?
+
     override init?(frame: NSRect, isPreview: Bool) {
         super.init(frame: frame, isPreview: isPreview)
         setUp()
@@ -91,7 +100,53 @@ final class LoopdeskSaverView: ScreenSaverView {
             return
         }
         message.isHidden = true
+        rotation = (json?["playlist"] as? [String] ?? [])
+            .filter { FileManager.default.isReadableFile(atPath: $0) }
+            .map { URL(fileURLWithPath: $0) }
+        intervalMinutes = json?["intervalMinutes"] as? Int ?? 0
+        afterEach = json?["afterEach"] as? Bool ?? false
+        randomOrder = json?["random"] as? Bool ?? false
+        rotationIndex = rotation.firstIndex(of: url) ?? -1
+        play(url)
+    }
+
+    private func play(_ url: URL) {
+        // Detach the previous looper first: two loopers can't share the player's queue.
+        loopObservation = nil
+        looper?.disableLooping()
+        looper = nil
+        player.removeAllItems()
         looper = AVPlayerLooper(player: player, templateItem: AVPlayerItem(url: url))
+        if afterEach, !rotation.isEmpty {
+            loopObservation = looper?.observe(\.loopCount, options: [.new]) { [weak self] l, _ in
+                guard l.loopCount > 0 else { return }
+                DispatchQueue.main.async { self?.advance() }
+            }
+        }
+    }
+
+    /// Next lock video: the arranged order (wrapping), or a random different one.
+    private func advance() {
+        guard !rotation.isEmpty else { return }
+        let next: Int
+        if randomOrder, rotation.count > 1 {
+            next = rotation.indices.filter { $0 != rotationIndex }.randomElement()!
+        } else {
+            next = (rotationIndex + 1) % rotation.count
+        }
+        guard next != rotationIndex else { return }      // single video already playing
+        rotationIndex = next
+        play(rotation[next])
+        player.play()
+    }
+
+    private func startRotationTimer() {
+        rotationTimer?.invalidate()
+        rotationTimer = nil
+        guard intervalMinutes > 0, !rotation.isEmpty else { return }
+        rotationTimer = Timer.scheduledTimer(withTimeInterval: TimeInterval(intervalMinutes * 60), repeats: true) {
+            [weak self] _ in self?.advance()
+        }
     }
 
     private func showMessage(_ text: String) {
@@ -107,6 +162,7 @@ final class LoopdeskSaverView: ScreenSaverView {
         super.startAnimation()
         if looper == nil { loadVideo() }
         player.play()
+        startRotationTimer()
     }
 
     override func stopAnimation() {
@@ -116,6 +172,8 @@ final class LoopdeskSaverView: ScreenSaverView {
 
     private func stopPlayback() {
         player.pause()
+        rotationTimer?.invalidate()
+        rotationTimer = nil
     }
 
     override func animateOneFrame() {}

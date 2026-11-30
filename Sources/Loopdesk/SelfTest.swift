@@ -161,10 +161,73 @@ final class SelfTestDelegate: NSObject, NSApplicationDelegate {
         check("hide from Dock: setting saved", Settings.d.object(forKey: "hideFromDock") as? Bool == false)
         model.onHideFromDockChange = nil
 
+        // 9c. Wallpaper Playlist
+        model.playlist.forEach { model.removeFromPlaylist($0) }
+        let clips = Array(model.videos.prefix(3))
+        let extraDir = FileManager.default.temporaryDirectory.appendingPathComponent("loopdesk-playlist-\(getpid())")
+        try? FileManager.default.createDirectory(at: extraDir, withIntermediateDirectories: true)
+        let extras = (1...3).map { extraDir.appendingPathComponent("extra-\($0).mp4") }
+        for e in extras { try? FileManager.default.copyItem(at: clips[0], to: e) }
+        let notVideo = URL(fileURLWithPath: folder).appendingPathComponent("notes.txt")
+        check("playlist: adds videos, skips non-videos and duplicates",
+              model.addToPlaylist(clips + [notVideo, clips[0]]) == 3 && model.playlist == clips)
+        check("playlist: stops at 5 videos", model.addToPlaylist(extras) == 2 && model.playlist.count == 5 && model.playlistIsFull)
+        check("playlist: saved in order", Settings.playlistPaths == model.playlist.map(\.path))
+        let first = model.playlist[0]
+        model.movePlaylistItem(first, to: 2)
+        check("playlist: drag reorder moves an item", model.playlist[2] == first && model.playlist.count == 5)
+        model.movePlaylistItem(first, to: 0)
+
+        model.playlistRandom = false
+        let list = model.playlist
+        model.pick(list[0]); model.nextVideo()
+        check("playlist: Next plays the next video in order", model.currentVideo == list[1])
+        model.pick(list[4]); model.nextVideo()
+        check("playlist: wraps from the last video to the first", model.currentVideo == list[0])
+
+        try? FileManager.default.removeItem(at: list[3])                  // a temp copy goes missing
+        model.pick(list[2]); model.nextVideo()
+        check("playlist: skips a missing file", model.currentVideo == list[4] && !model.playablePlaylist.contains(list[3]))
+
+        model.playlistRandom = true
+        var randomOK = true
+        for _ in 0..<6 {
+            let before = model.currentVideo
+            model.nextVideo()
+            if model.currentVideo == before || !model.playablePlaylist.contains(model.currentVideo!) { randomOK = false }
+        }
+        check("playlist: random order always picks another playlist video", randomOK)
+        model.playlistRandom = false
+
+        model.removeFromPlaylist(list[3])
+        check("playlist: remove", model.playlist.count == 4 && !model.playlist.contains(list[3]))
+
+        // Schedules
+        model.shuffleMinutes = 1
+        check("shuffle: every-minute timer", model.shuffleTimer?.timeInterval == 60)
+        model.shuffleMinutes = Settings.afterEachVideo
+        check("shuffle: after each video uses no timer", model.shuffleTimer == nil)
+        let order = model.playablePlaylist
+        model.pick(order[0])
+        var advanced = false
+        for _ in 0..<40 where !advanced { await wait(0.1); advanced = model.currentVideo == order[1] }
+        check("shuffle: after each video moves on when the clip finishes", advanced,
+              "now \(model.currentVideo?.lastPathComponent ?? "nil")")
+        model.shuffleMinutes = 0
+
+        model.playlist.forEach { model.removeFromPlaylist($0) }
+        model.addToPlaylist([clips[0]])
+        model.pick(clips[0])
+        check("playlist: one video that's already playing leaves Next with nothing to do", !model.canGoNext)
+        model.playlist.forEach { model.removeFromPlaylist($0) }
+        check("playlist: empty playlist falls back to the folder for Next", model.canGoNext == (model.videos.count > 1))
+        try? FileManager.default.removeItem(at: extraDir)
+
         // 10. Thumbnails
-        for _ in 0..<20 where model.thumbnails.count < model.videos.count { await wait(0.25) }
-        check("thumbnails: made for every video", model.thumbnails.count == model.videos.count,
-              "\(model.thumbnails.count)/\(model.videos.count)")
+        func missingThumbs() -> Int { model.videos.filter { model.thumbnails[$0] == nil }.count }
+        for _ in 0..<20 where missingThumbs() > 0 { await wait(0.25) }
+        check("thumbnails: made for every video", missingThumbs() == 0,
+              "\(model.videos.count - missingThumbs())/\(model.videos.count)")
 
         // 11. Saved settings
         check("settings: saved and read back", Settings.d.string(forKey: "currentVideoPath") == model.currentVideo?.path &&
@@ -336,6 +399,66 @@ final class SelfTestDelegate: NSObject, NSApplicationDelegate {
         check("lock now: refuses when another app's saver is selected", !model.lockNow() && SelfTestDelegate.saverLaunches == 1)
         LockScreenManager.wallpaperStore = realStore
         model.refreshLock()
+
+        // Home vs Lock shuffle: two independent configurations behind one interface
+        let v = model.videos                                         // 3 test clips
+        model.playlist(for: .home).forEach { model.removeFromPlaylist($0, for: .home) }
+        model.playlist(for: .lock).forEach { model.removeFromPlaylist($0, for: .lock) }
+        model.shuffleMinutes = 0; model.lockShuffleMinutes = 0
+        model.playlistRandom = false; model.lockPlaylistRandom = false
+        model.addToPlaylist([v[0], v[1]], for: .home)
+        model.addToPlaylist([v[2], v[1], v[0]], for: .lock)
+        check("isolation: each screen keeps its own playlist",
+              model.playlist(for: .home) == [v[0], v[1]] && model.playlist(for: .lock) == [v[2], v[1], v[0]])
+        model.movePlaylistItem(v[2], to: 2, for: .lock)
+        model.removeFromPlaylist(v[1], for: .home)
+        check("isolation: reordering / removing on one screen leaves the other alone",
+              model.playlist(for: .lock) == [v[1], v[0], v[2]] && model.playlist(for: .home) == [v[0]])
+        model.setShuffleMinutes(5, for: .lock)
+        model.setRandom(true, for: .home)
+        check("isolation: schedules and random order are separate",
+              model.shuffleMinutes(for: .lock) == 5 && model.shuffleMinutes(for: .home) == 0 && model.shuffleTimer == nil &&
+              model.isRandom(for: .home) && !model.isRandom(for: .lock))
+        check("isolation: saved under separate keys",
+              Settings.playlistPaths == [v[0].path] && Settings.lockPlaylistPaths == [v[1], v[0], v[2]].map(\.path) &&
+              Settings.lockShuffleMinutes == 5 && Settings.shuffleMinutes == 0)
+        model.setRandom(false, for: .home)
+        model.shuffleTarget = .lock
+        check("interface: switching screens is remembered without changing either config",
+              Settings.shuffleTarget == "lock" && model.playlist(for: .home) == [v[0]] && model.playlist(for: .lock).count == 3)
+        model.shuffleTarget = .home
+
+        // Lock playlist → screen saver
+        let homeBefore = model.currentVideo
+        model.playFromPlaylist(v[0], for: .lock)                      // click a lock tile
+        check("lock tile: becomes the lock video, desktop unchanged",
+              model.currentVideo(for: .lock) == v[0] && model.lockMode == .separate && model.currentVideo == homeBefore)
+        let pl = configJSON()?["playlist"] as? [String] ?? []
+        check("saver config: lock playlist and schedule (every 5 min, in order)",
+              pl.count == 3 && configJSON()?["intervalMinutes"] as? Int == 5 && configJSON()?["afterEach"] as? Bool == false &&
+              configJSON()?["random"] as? Bool == false && pl.allSatisfy { FileManager.default.fileExists(atPath: $0) })
+        check("saver config: lock order preserved and starts on the lock video",
+              pl.map { URL(fileURLWithPath: $0).lastPathComponent.hasSuffix(v[1].lastPathComponent) }.first == true &&
+              (configJSON()?["video"] as? String).map { pl.contains($0) && $0.hasSuffix(v[0].lastPathComponent) } == true)
+        model.lockShuffleMinutes = Settings.afterEachVideo
+        model.lockPlaylistRandom = true
+        check("saver config: after each video + random order",
+              configJSON()?["afterEach"] as? Bool == true && configJSON()?["intervalMinutes"] as? Int == 0 &&
+              configJSON()?["random"] as? Bool == true)
+        model.lockShuffleMinutes = 0
+        let copiesDir = LockScreenManager.baseDir.appendingPathComponent("lock-playlist")
+        check("saver config: schedule Off sends no playlist and removes the copies",
+              configJSON()?["playlist"] == nil &&
+              ((try? FileManager.default.contentsOfDirectory(atPath: copiesDir.path)) ?? []).isEmpty)
+        model.lockShuffleMinutes = 5
+        model.setLockMode(.sameAsHome)
+        check("saver config: no lock rotation while the lock screen uses the home video", configJSON()?["playlist"] == nil)
+        lock.separateSourcePath = nil
+        model.setLockMode(.separate)
+        check("lock source: falls back to the first lock-playlist video", model.currentVideo(for: .lock) == v[1])
+        model.lockShuffleMinutes = 0; model.lockPlaylistRandom = false
+        model.playlist(for: .home).forEach { model.removeFromPlaylist($0, for: .home) }
+        model.playlist(for: .lock).forEach { model.removeFromPlaylist($0, for: .lock) }
 
         model.setLockMode(.sameAsHome)
         check("back to same as home", model.lockMode == .sameAsHome && model.lockVideoName == model.currentVideo?.deletingPathExtension().lastPathComponent)

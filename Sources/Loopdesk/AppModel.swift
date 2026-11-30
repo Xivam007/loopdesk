@@ -41,6 +41,30 @@ final class AppModel: ObservableObject {
     @Published var shuffleMinutes = Settings.shuffleMinutes {
         didSet { Settings.shuffleMinutes = shuffleMinutes; restartShuffleTimer() }
     }
+    // MARK: Wallpaper Playlist state
+    static let playlistLimit = 5
+    @Published private(set) var playlist: [URL] = Settings.playlistPaths.map { URL(fileURLWithPath: $0) }
+    @Published private(set) var durations: [URL: Double] = [:]
+    @Published var playlistRandom = Settings.playlistRandom {
+        didSet { Settings.playlistRandom = playlistRandom }
+    }
+
+    /// Which screen's shuffle settings the (single, shared) shuffle interface is showing.
+    enum ScreenTarget: String { case home, lock }
+    @Published var shuffleTarget = ScreenTarget(rawValue: Settings.shuffleTarget) ?? .home {
+        didSet { Settings.shuffleTarget = shuffleTarget.rawValue }
+    }
+
+    // Lock Screen shuffle: its own schedule, playlist and order, fully separate from the Home Screen.
+    // The screen saver does the rotating while the Mac is locked (it gets these through its config).
+    @Published private(set) var lockPlaylist: [URL] = Settings.lockPlaylistPaths.map { URL(fileURLWithPath: $0) }
+    @Published var lockPlaylistRandom = Settings.lockPlaylistRandom {
+        didSet { Settings.lockPlaylistRandom = lockPlaylistRandom; syncLock() }
+    }
+    @Published var lockShuffleMinutes = Settings.lockShuffleMinutes {
+        didSet { Settings.lockShuffleMinutes = lockShuffleMinutes; syncLock() }
+    }
+
     /// "Hide app from Dock". The app delegate switches the activation policy when this changes.
     @Published var hideFromDock = Settings.hideFromDock {
         didSet {
@@ -77,6 +101,11 @@ final class AppModel: ObservableObject {
         }
         loadSource(preferring: Settings.currentVideoPath)
         restartShuffleTimer()
+        wallpaper.onLoop = { [weak self] in
+            guard let self, self.shuffleMinutes == Settings.afterEachVideo, self.wallpaper.isPlaying else { return }
+            self.nextVideo()
+        }
+        (playlist + lockPlaylist).forEach { makeThumbnail($0); loadDuration($0) }
 
         lock.onChange = { [weak self] in DispatchQueue.main.async { self?.refreshLock() } }
         lock.installSaverIfNeeded()
@@ -149,7 +178,8 @@ final class AppModel: ObservableObject {
 
     func setLockMode(_ mode: LockScreenManager.Mode) {
         lock.mode = mode
-        if mode == .separate, lock.separateSourcePath == nil { chooseLockVideo(); return }
+        // Ask for a lock video only when there's nothing to use yet (no single video, empty lock playlist).
+        if mode == .separate, lock.separateSourcePath == nil, playable(for: .lock).isEmpty { chooseLockVideo(); return }
         syncLock()
     }
 
@@ -254,9 +284,142 @@ final class AppModel: ObservableObject {
 
     func pick(_ url: URL) { wallpaper.show(video: url) }
 
+    /// Next wallpaper: through the playlist (arranged order, or random) when it has videos,
+    /// otherwise a random other clip from the chosen folder.
     func nextVideo() {
-        let others = videos.filter { $0 != wallpaper.currentVideo }
+        let list = playablePlaylist
+        let current = wallpaper.currentVideo
+        if !list.isEmpty {
+            if list.count == 1 {
+                if current != list[0] { wallpaper.show(video: list[0]) }
+                return
+            }
+            if playlistRandom {
+                if let pick = list.filter({ $0 != current }).randomElement() { wallpaper.show(video: pick) }
+            } else {
+                let i = current.flatMap { list.firstIndex(of: $0) }
+                wallpaper.show(video: list[(i.map { $0 + 1 } ?? 0) % list.count])
+            }
+            return
+        }
+        let others = videos.filter { $0 != current }
         if let pick = others.randomElement() { wallpaper.show(video: pick) }
+    }
+
+    /// Whether Next (and the schedule) has something different to switch to.
+    var canGoNext: Bool {
+        let list = playablePlaylist
+        if !list.isEmpty { return list.count > 1 || wallpaper.currentVideo != list[0] }
+        return videos.count > 1
+    }
+
+    // MARK: Wallpaper Playlist (one per screen)
+
+    func playlist(for t: ScreenTarget) -> [URL] { t == .home ? playlist : lockPlaylist }
+    func playable(for t: ScreenTarget) -> [URL] {
+        playlist(for: t).filter { FileManager.default.fileExists(atPath: $0.path) }
+    }
+    func isFull(for t: ScreenTarget) -> Bool { playlist(for: t).count >= Self.playlistLimit }
+    func shuffleMinutes(for t: ScreenTarget) -> Int { t == .home ? shuffleMinutes : lockShuffleMinutes }
+    func setShuffleMinutes(_ m: Int, for t: ScreenTarget) {
+        if t == .home { shuffleMinutes = m } else { lockShuffleMinutes = m }
+    }
+    func isRandom(for t: ScreenTarget) -> Bool { t == .home ? playlistRandom : lockPlaylistRandom }
+    func setRandom(_ on: Bool, for t: ScreenTarget) {
+        if t == .home { playlistRandom = on } else { lockPlaylistRandom = on }
+    }
+    /// The video each screen is showing now (Lock: where the screen saver starts).
+    func currentVideo(for t: ScreenTarget) -> URL? {
+        t == .home ? wallpaper.currentVideo : lock.lockSource(homeVideo: wallpaper.currentVideo)
+    }
+    /// Clicking a tile: Home plays it on the desktop; Lock makes it the lock video.
+    func playFromPlaylist(_ url: URL, for t: ScreenTarget) {
+        if t == .home { pick(url) } else { setLockVideo(url) }
+    }
+
+    // Home-screen shorthands (used by Next, the schedule and the menu bar)
+    var playablePlaylist: [URL] { playable(for: .home) }
+    var playlistIsFull: Bool { isFull(for: .home) }
+
+    static func isVideo(_ url: URL) -> Bool { Settings.videoExtensions.contains(url.pathExtension.lowercased()) }
+
+    private func setPlaylist(_ list: [URL], for t: ScreenTarget) {
+        if t == .home {
+            playlist = list
+            Settings.playlistPaths = list.map(\.path)
+        } else {
+            lockPlaylist = list
+            Settings.lockPlaylistPaths = list.map(\.path)
+            syncLock()                                   // the screen saver gets the new lock playlist
+        }
+        Log.write("\(t.rawValue) playlist: \(list.map(\.lastPathComponent).joined(separator: ", "))")
+    }
+
+    /// Adds videos (skipping non-videos, duplicates and anything past 5) at `index` (default: end)
+    /// to one screen's playlist. Returns how many were added.
+    @discardableResult
+    func addToPlaylist(_ urls: [URL], at index: Int? = nil, for t: ScreenTarget = .home) -> Int {
+        var list = playlist(for: t)
+        var insertAt = min(max(index ?? list.count, 0), list.count)
+        var added = 0
+        for url in urls where Self.isVideo(url) && !list.contains(url) && list.count < Self.playlistLimit {
+            list.insert(url, at: insertAt)
+            insertAt += 1
+            added += 1
+            makeThumbnail(url)
+            loadDuration(url)
+        }
+        if added > 0 { setPlaylist(list, for: t) }
+        return added
+    }
+
+    func removeFromPlaylist(_ url: URL, for t: ScreenTarget = .home) {
+        var list = playlist(for: t)
+        list.removeAll { $0 == url }
+        setPlaylist(list, for: t)
+    }
+
+    /// Moves an entry to a new position (index in that screen's list).
+    func movePlaylistItem(_ url: URL, to index: Int, for t: ScreenTarget = .home) {
+        var list = playlist(for: t)
+        guard let from = list.firstIndex(of: url) else { return }
+        let target = min(max(index, 0), list.count - 1)
+        guard from != target else { return }
+        list.remove(at: from)
+        list.insert(url, at: target)
+        setPlaylist(list, for: t)
+    }
+
+    func chooseVideosForPlaylist(for t: ScreenTarget = .home) {
+        let room = Self.playlistLimit - playlist(for: t).count
+        let panel = NSOpenPanel()
+        panel.title = "Add videos to the \(t == .home ? "Home Screen" : "Lock Screen") playlist"
+        panel.message = "Choose up to \(room) more video\(room == 1 ? "" : "s")."
+        panel.allowedContentTypes = [.mpeg4Movie, .quickTimeMovie, UTType("com.apple.m4v-video") ?? .movie]
+        panel.allowsMultipleSelection = true
+        NSApp.activate(ignoringOtherApps: true)
+        guard panel.runModal() == .OK else { return }
+        let added = addToPlaylist(panel.urls, for: t)
+        if added < panel.urls.count {
+            let alert = NSAlert()
+            alert.messageText = "Added \(added) of \(panel.urls.count) videos"
+            alert.informativeText = "Each playlist holds up to \(Self.playlistLimit) videos, and each video can be in it once."
+            alert.runModal()
+        }
+    }
+
+    private func loadDuration(_ url: URL) {
+        guard durations[url] == nil else { return }
+        Task { @MainActor [weak self] in
+            let seconds = (try? await AVURLAsset(url: url).load(.duration).seconds) ?? 0
+            if seconds.isFinite, seconds > 0 { self?.durations[url] = seconds }
+        }
+    }
+
+    /// Thumbnail for any video (playlist tiles use this too).
+    func thumbnail(for url: URL) -> NSImage? {
+        if thumbnails[url] == nil { makeThumbnail(url) }
+        return thumbnails[url]
     }
 
     func chooseVideo() {
@@ -332,7 +495,7 @@ final class AppModel: ObservableObject {
     private func restartShuffleTimer() {
         shuffleTimer?.invalidate()
         shuffleTimer = nil
-        guard shuffleMinutes > 0 else { return }
+        guard shuffleMinutes > 0 else { return }          // 0 = off; -1 = after each video (onLoop)
         shuffleTimer = Timer.scheduledTimer(withTimeInterval: TimeInterval(shuffleMinutes * 60),
                                             repeats: true) { [weak self] _ in
             guard let self, self.wallpaper.isPlaying else { return }
