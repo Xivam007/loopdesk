@@ -1,6 +1,6 @@
 import AppKit
 
-// A regular app: Dock icon, menu bar, and a main window.
+// A regular app: Dock icon, menu bar, and a main window (or no Dock icon with "Hide app from Dock").
 // The wallpaper keeps running after the window is closed, until you quit.
 // `--selftest <folder>` runs the built-in feature checks instead and exits.
 let app = NSApplication.shared
@@ -12,6 +12,7 @@ if CommandLine.arguments.contains("--selftest") {
 } else {
     let delegate = AppDelegate()
     app.delegate = delegate
-    app.setActivationPolicy(.regular)
+    // "Hide app from Dock" (Settings) starts it as a menu-bar-only accessory app.
+    app.setActivationPolicy(Settings.hideFromDock ? .accessory : .regular)
     app.run()
 }

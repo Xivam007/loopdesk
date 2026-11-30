@@ -253,6 +253,12 @@ struct MainView: View {
                 Toggle("Pause when desktop is covered (full-screen apps)", isOn: $model.pauseWhenCovered)
                 Toggle("Open at login", isOn: Binding(get: { model.loginEnabled },
                                                      set: { model.setLoginEnabled($0) }))
+                VStack(alignment: .leading, spacing: 3) {
+                    Toggle("Hide app from Dock", isOn: $model.hideFromDock)
+                    Text("Loopdesk keeps running. Open this window from the menu-bar icon, Launchpad or Spotlight.")
+                        .font(.callout).foregroundStyle(.secondary)
+                        .padding(.leading, 20)
+                }
                 Picker("Shuffle videos", selection: $model.shuffleMinutes) {
                     Text("Off").tag(0)
                     Text("Every 5 minutes").tag(5)

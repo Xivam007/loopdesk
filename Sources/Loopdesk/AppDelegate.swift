@@ -13,6 +13,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         model = AppModel()
+        model.onHideFromDockChange = { [weak self] hidden in self?.applyDockVisibility(hidden: hidden) }
         buildMainMenu()
         buildStatusItem()
         stateObserver = model.objectWillChange.sink { [weak self] _ in
@@ -34,6 +35,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }
 
     // MARK: Window
+
+    /// Hidden: an accessory app (no Dock icon, no app switcher entry); the wallpaper, lock screen,
+    /// ⌃⌥⌘L and the menu-bar icon keep working. Shown: a regular app with a Dock icon.
+    func applyDockVisibility(hidden: Bool) {
+        NSApp.setActivationPolicy(hidden ? .accessory : .regular)
+        Log.write(hidden ? "hidden from Dock" : "shown in Dock")
+        // Changing the policy can send the window behind other apps; bring it back if it was open.
+        DispatchQueue.main.async { [weak self] in
+            guard let window = self?.window, window.isVisible else { return }
+            NSApp.activate(ignoringOtherApps: true)
+            window.makeKeyAndOrderFront(nil)
+        }
+    }
 
     @objc func showWindow() {
         if window == nil {

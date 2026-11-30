@@ -41,6 +41,14 @@ final class AppModel: ObservableObject {
     @Published var shuffleMinutes = Settings.shuffleMinutes {
         didSet { Settings.shuffleMinutes = shuffleMinutes; restartShuffleTimer() }
     }
+    /// "Hide app from Dock". The app delegate switches the activation policy when this changes.
+    @Published var hideFromDock = Settings.hideFromDock {
+        didSet {
+            Settings.hideFromDock = hideFromDock
+            onHideFromDockChange?(hideFromDock)
+        }
+    }
+    var onHideFromDockChange: ((Bool) -> Void)?
 
     var sourceName: String? {
         Settings.sourcePath.map { URL(fileURLWithPath: $0).lastPathComponent }

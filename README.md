@@ -42,7 +42,7 @@ Open **Loopdesk** from Launchpad, Spotlight or the Dock. The window has:
   - **Home Screen:** the live desktop wallpaper, with its preview, clip name, a **Choose video…** button and a Playing / Paused badge.
   - **Lock Screen:** what appears when your Mac is locked. **Use Home Screen video** (on by default) plays the same clip; turn it off and **Choose video…** to pick a separate one. **Play live wallpaper while Mac is locked** turns the live lock screen on or off (below).
 - **Videos in <folder>:** a thumbnail grid when you choose a folder with several clips (click one to use it).
-- **Settings:** pause on battery power, pause when the desktop is covered, open at login, shuffle every 5 to 60 minutes.
+- **Settings:** pause on battery power, pause when the desktop is covered, open at login, **hide app from Dock** (Loopdesk keeps running with no Dock icon; open the window from the menu-bar icon, Launchpad or Spotlight), shuffle every 5 to 60 minutes.
 
 Closing the window keeps the wallpaper playing. Click the Dock icon or open the app again to bring it back; quit with ⌘Q to stop the wallpaper. A menu-bar icon gives quick Pause, Next, Choose Video and Lock while the window is closed.
 
@@ -72,7 +72,7 @@ Loopdesk makes no network connections and collects nothing. It reads the videos 
 
 ## Testing
 
-Loopdesk has a built-in self-test (60 checks). It drives every feature through the same code as the buttons, uses throwaway settings and a fake wallpaper setter, and leaves your real setup alone:
+Loopdesk has a built-in self-test (62 checks). It drives every feature through the same code as the buttons, uses throwaway settings and a fake wallpaper setter, and leaves your real setup alone:
 
 ```bash
 scripts/make-test-clips.sh                     # needs ffmpeg; writes test-media/selftest

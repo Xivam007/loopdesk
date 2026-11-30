@@ -152,6 +152,15 @@ final class SelfTestDelegate: NSObject, NSApplicationDelegate {
         model.shuffleMinutes = 0
         check("shuffle: off stops the timer", model.shuffleTimer == nil)
 
+        // 9b. Hide app from Dock (records the request instead of changing this test's Dock state)
+        var dockRequests: [Bool] = []
+        model.onHideFromDockChange = { dockRequests.append($0) }
+        model.hideFromDock = true
+        model.hideFromDock = false
+        check("hide from Dock: switching asks the app to hide then show its Dock icon", dockRequests == [true, false])
+        check("hide from Dock: setting saved", Settings.d.object(forKey: "hideFromDock") as? Bool == false)
+        model.onHideFromDockChange = nil
+
         // 10. Thumbnails
         for _ in 0..<20 where model.thumbnails.count < model.videos.count { await wait(0.25) }
         check("thumbnails: made for every video", model.thumbnails.count == model.videos.count,

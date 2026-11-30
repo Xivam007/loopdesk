@@ -42,6 +42,12 @@ enum Settings {
         set { d.set(newValue, forKey: "liveLockEnabled") }
     }
 
+    /// Run without a Dock icon (menu-bar icon, Launchpad and Spotlight still open the window).
+    static var hideFromDock: Bool {
+        get { d.bool(forKey: "hideFromDock") }
+        set { d.set(newValue, forKey: "hideFromDock") }
+    }
+
     static var userPaused: Bool {
         get { d.bool(forKey: "userPaused") }
         set { d.set(newValue, forKey: "userPaused") }
