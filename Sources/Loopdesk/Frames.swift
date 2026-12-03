@@ -47,7 +47,7 @@ enum Frames {
 
     /// Image at the representative time, at most `maxSize` (nil = full resolution).
     static func representativeImage(of url: URL, maxSize: CGSize?) async -> CGImage? {
-        let asset = AVURLAsset(url: url)
+        let asset = AVURLAsset(url: VideoCompat.playableURL(url))
         let t = await representativeTime(of: asset)
         let generator = AVAssetImageGenerator(asset: asset)
         generator.appliesPreferredTrackTransform = true

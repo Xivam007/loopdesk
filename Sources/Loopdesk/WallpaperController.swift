@@ -48,6 +48,8 @@ final class WallpaperController {
     var onStateChange: (() -> Void)?
     /// Called each time the current video finishes one play-through (for "After each video plays").
     var onLoop: (() -> Void)?
+    /// Called with every video shown, so the app can convert it if the Mac can't play it.
+    var onShow: ((URL) -> Void)?
     private var loopObservation: NSKeyValueObservation?
 
     init() {
@@ -63,7 +65,8 @@ final class WallpaperController {
     // MARK: Video
 
     func show(video url: URL) {
-        let item = AVPlayerItem(asset: AVURLAsset(url: url))
+        // Videos the Mac can't decode (e.g. AV1 on M1/M2) play from their converted copy.
+        let item = AVPlayerItem(asset: AVURLAsset(url: VideoCompat.playableURL(url)))
         loopObservation = nil
         looper?.disableLooping()          // detach the previous looper before reusing the player
         looper = nil
@@ -77,6 +80,7 @@ final class WallpaperController {
         Settings.currentVideoPath = url.path
         setPaused(false, reason: .noVideo)
         Log.write("showing \(url.path)")
+        onShow?(url)
         onStateChange?()
     }
 

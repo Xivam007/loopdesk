@@ -55,6 +55,14 @@ Closing the window keeps the wallpaper playing. Click the Dock icon or open the 
 
 Videos are always muted and fill the screen (edges are cropped to keep the shape). Keep them somewhere other than Desktop, Documents or Downloads, for example `~/Movies/Loopdesk`, or macOS will ask for folder access the first time.
 
+## 4K, 8K and video formats
+
+Loopdesk plays any resolution your Mac can decode: H.264 and HEVC up to 4K and beyond, hardware-decoded (a 4K 60 fps wallpaper uses about 2–3% CPU on an M2 Pro).
+
+Many 4K and 8K downloads, including everything above 1080p from YouTube, are **AV1** or **VP9**. Macs with M1 or M2 chips can't decode AV1, and no Mac decodes VP9 or opens WebM/MKV files. When you choose such a video, Loopdesk converts it once in the background to HEVC with the Mac's hardware encoder, keeping its resolution and frame rate; a progress bar shows in the window (about 30 seconds for a 25-second 4K 60 fps clip). The converted copy goes in `~/Movies/Loopdesk/Converted`; your original is never changed, and the app keeps showing the original's name. On M3 and newer Macs, AV1 plays directly and nothing is converted.
+
+Conversion uses **ffmpeg**, if it's installed (`~/.local/bin`, `/opt/homebrew/bin`, `/usr/local/bin` or `/usr/bin`; for example `brew install ffmpeg`). Without it, Loopdesk explains which format the video is instead of showing a black wallpaper.
+
 ## Live lock screen
 
 macOS only lets Apple's own Aerials move on the lock screen itself, so Loopdesk's live lock screen is its screen saver acting as the lock screen:
@@ -79,7 +87,7 @@ Loopdesk makes no network connections and collects nothing. It reads the videos 
 
 ## Testing
 
-Loopdesk has a built-in self-test (88 checks). It drives every feature through the same code as the buttons, uses throwaway settings and a fake wallpaper setter, and leaves your real setup alone:
+Loopdesk has a built-in self-test (98 checks). It drives every feature through the same code as the buttons, uses throwaway settings and a fake wallpaper setter, and leaves your real setup alone:
 
 ```bash
 scripts/make-test-clips.sh                     # needs ffmpeg; writes test-media/selftest
@@ -101,6 +109,7 @@ Launch options for scripting: `--video <file>` sets the home video; `--scroll-to
 | `Sources/Loopdesk/AppDelegate.swift` | App lifecycle, main menu, window on launch/reopen, menu-bar extra. |
 | `Sources/Loopdesk/LockScreen.swift` | Lock video copy, `screensaver.json`, lock-screen still and restore, saver install, reading the selected screen saver and lock delay, starting the screen saver. |
 | `Saver/LoopdeskSaverView.swift` | The `Loopdesk.saver` screen saver (ScreenSaverView with a looping AVPlayerLayer). |
+| `Sources/Loopdesk/VideoCompat.swift` | Detects videos the Mac can't decode (AV1 on M1/M2, VP9, WebM/MKV) and converts them once to hardware HEVC with ffmpeg; maps originals to playable copies. |
 | `Sources/Loopdesk/Frames.swift` | Picks the most visible frame of a clip for thumbnails and the lock still. |
 | `Sources/Loopdesk/PowerMonitor.swift` | Battery vs AC power notifications (IOKit). |
 | `Sources/Loopdesk/HotKey.swift` | System-wide ⌃⌥⌘L shortcut (Carbon `RegisterEventHotKey`, no Accessibility permission needed). |

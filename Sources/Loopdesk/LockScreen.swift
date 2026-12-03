@@ -83,12 +83,13 @@ final class LockScreenManager {
         try? fm.createDirectory(at: dir, withIntermediateDirectories: true)
         var map: [URL: URL] = [:]
         for src in sources {
-            let attrs = try? fm.attributesOfItem(atPath: src.path)
+            let file = VideoCompat.playableURL(src)          // converted copy if the Mac can't play the original
+            let attrs = try? fm.attributesOfItem(atPath: file.path)
             let size = attrs?[.size] as? Int ?? 0
             let mtime = Int((attrs?[.modificationDate] as? Date)?.timeIntervalSince1970 ?? 0)
-            let dest = dir.appendingPathComponent("\(size)-\(mtime)-\(src.lastPathComponent)")
+            let dest = dir.appendingPathComponent("\(size)-\(mtime)-\(file.lastPathComponent)")
             if !fm.fileExists(atPath: dest.path) {
-                do { try fm.copyItem(at: src, to: dest) }
+                do { try fm.copyItem(at: file, to: dest) }
                 catch { Log.write("lock playlist copy failed: \(error.localizedDescription)"); continue }
             }
             map[src] = dest
@@ -134,7 +135,8 @@ final class LockScreenManager {
         }
     }
 
-    private func copyIfNeeded(_ source: URL) -> URL? {
+    private func copyIfNeeded(_ original: URL) -> URL? {
+        let source = VideoCompat.playableURL(original)     // converted copy if the Mac can't play the original
         let fm = FileManager.default
         let attrs = try? fm.attributesOfItem(atPath: source.path)
         let size = attrs?[.size] as? Int ?? 0

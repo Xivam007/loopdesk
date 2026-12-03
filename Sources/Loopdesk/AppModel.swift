@@ -81,6 +81,7 @@ final class AppModel: ObservableObject {
 
     init() {
         wallpaper.onStateChange = { [weak self] in self?.refresh() }
+        wallpaper.onShow = { [weak self] url in self?.ensurePlayable(url) }
         power = PowerMonitor { [weak self] onBattery in
             guard let self else { return }
             self.wallpaper.setPaused(self.pauseOnBattery && onBattery, reason: .battery)
@@ -106,6 +107,8 @@ final class AppModel: ObservableObject {
             self.nextVideo()
         }
         (playlist + lockPlaylist).forEach { makeThumbnail($0); loadDuration($0) }
+        (playlist + lockPlaylist).forEach(ensurePlayable)
+        if let p = lock.separateSourcePath { ensurePlayable(URL(fileURLWithPath: p)) }
 
         lock.onChange = { [weak self] in DispatchQueue.main.async { self?.refreshLock() } }
         lock.installSaverIfNeeded()
@@ -186,7 +189,7 @@ final class AppModel: ObservableObject {
     func chooseLockVideo() {
         let panel = NSOpenPanel()
         panel.title = "Choose a lock screen video"
-        panel.allowedContentTypes = [.mpeg4Movie, .quickTimeMovie, UTType("com.apple.m4v-video") ?? .movie]
+        panel.allowedContentTypes = Self.videoTypes
         NSApp.activate(ignoringOtherApps: true)
         guard panel.runModal() == .OK, let url = panel.url else {
             if lock.separateSourcePath == nil { lock.mode = .sameAsHome }
@@ -197,6 +200,7 @@ final class AppModel: ObservableObject {
     }
 
     func setLockVideo(_ url: URL) {
+        ensurePlayable(url)
         lock.separateSourcePath = url.path
         lock.mode = .separate
         syncLock()
@@ -277,6 +281,8 @@ final class AppModel: ObservableObject {
         guard !videos.isEmpty else { wallpaper.clearVideo(); return }
         if let path, let match = videos.first(where: { $0.path == path }) {
             wallpaper.show(video: match)
+        } else if let path, Settings.playlistPaths.contains(path), FileManager.default.fileExists(atPath: path) {
+            wallpaper.show(video: URL(fileURLWithPath: path))   // resume a Home playlist video after a restart
         } else {
             wallpaper.show(video: videos[0])
         }
@@ -311,6 +317,99 @@ final class AppModel: ObservableObject {
         let list = playablePlaylist
         if !list.isEmpty { return list.count > 1 || wallpaper.currentVideo != list[0] }
         return videos.count > 1
+    }
+
+    // MARK: Videos the Mac can't play (AV1 / VP9 / WebM …) → converted copies
+
+    static let videoTypes: [UTType] = [.mpeg4Movie, .quickTimeMovie, UTType("com.apple.m4v-video") ?? .movie]
+        + ["webm", "mkv"].compactMap { UTType(filenameExtension: $0) }
+
+    struct ConversionJob: Equatable {
+        let name: String
+        let format: String
+        var progress: Double
+        var queued: Int
+    }
+    /// The conversion running now (shown as a progress bar in the window).
+    @Published private(set) var conversion: ConversionJob?
+    /// The self-test turns alerts off and reads `lastNotice` instead.
+    var alertsEnabled = true
+    private(set) var lastNotice: String?
+    private var pendingConversions: [(URL, String)] = []
+    private var conversionKeys: Set<String> = []       // queued or running
+    private var failedConversions: Set<String> = []    // don't retry these this session
+    private var notifiedUnsupported: Set<String> = []
+    private var converterRunning = false
+
+    /// If macOS can't play `url` (e.g. AV1 on M1/M2), convert it in the background and switch to the
+    /// converted copy wherever it's in use. Safe to call often: it does nothing for playable videos.
+    func ensurePlayable(_ url: URL) {
+        let key = url.path
+        guard !VideoCompat.hasPlayableCopy(url), !conversionKeys.contains(key), !failedConversions.contains(key),
+              FileManager.default.fileExists(atPath: key) else { return }
+        Task { @MainActor [weak self] in
+            guard let format = await VideoCompat.unsupportedFormat(url), let self else { return }
+            guard !self.conversionKeys.contains(key), !VideoCompat.hasPlayableCopy(url),
+                  FileManager.default.fileExists(atPath: key) else { return }
+            guard VideoCompat.ffmpegPath != nil else { self.notifyUnsupported(url, format: format); return }
+            self.conversionKeys.insert(key)
+            self.pendingConversions.append((url, format))
+            Log.write("needs conversion (\(format)): \(url.lastPathComponent)")
+            self.runNextConversion()
+        }
+    }
+
+    private func runNextConversion() {
+        guard !converterRunning, !pendingConversions.isEmpty else { return }
+        converterRunning = true
+        let (url, format) = pendingConversions.removeFirst()
+        let name = url.deletingPathExtension().lastPathComponent
+        conversion = ConversionJob(name: name, format: format, progress: 0, queued: pendingConversions.count)
+        Task { @MainActor [weak self] in
+            do {
+                _ = try await VideoCompat.convert(url) { f in self?.conversion?.progress = f }
+                self?.conversionFinished(url)
+            } catch {
+                self?.failedConversions.insert(url.path)
+                self?.notice("Couldn't convert “\(name)”",
+                             "Loopdesk tried to convert this \(format) video so your Mac can play it, but it failed: \(error.localizedDescription)")
+            }
+            guard let self else { return }
+            self.conversionKeys.remove(url.path)
+            self.converterRunning = false
+            self.conversion = nil
+            self.runNextConversion()
+        }
+    }
+
+    /// Swap in the converted copy everywhere the original is in use.
+    private func conversionFinished(_ url: URL) {
+        thumbnails[url] = nil
+        durations[url] = nil
+        makeThumbnail(url)
+        loadDuration(url)
+        if wallpaper.currentVideo == url { wallpaper.show(video: url) }   // restarts on the converted copy
+        syncLock()                                                       // lock video / lock playlist copies
+    }
+
+    private func notifyUnsupported(_ url: URL, format: String) {
+        guard notifiedUnsupported.insert(url.path).inserted else { return }
+        let why = format == "AV1"
+            ? "AV1 video, which Macs with M1 or M2 chips can't play (M3 and newer can)"
+            : "\(format) video, which macOS can't play"
+        notice("“\(url.deletingPathExtension().lastPathComponent)” can't play on this Mac",
+               "It's \(why). Install ffmpeg (for example with Homebrew: brew install ffmpeg) and Loopdesk converts it automatically, keeping its resolution. Or download the H.264 / HEVC version of this wallpaper.")
+    }
+
+    private func notice(_ title: String, _ text: String) {
+        lastNotice = title
+        Log.write("notice: \(title)")
+        guard alertsEnabled else { return }
+        let alert = NSAlert()
+        alert.messageText = title
+        alert.informativeText = text
+        NSApp.activate(ignoringOtherApps: true)
+        alert.runModal()
     }
 
     // MARK: Wallpaper Playlist (one per screen)
@@ -368,6 +467,7 @@ final class AppModel: ObservableObject {
             added += 1
             makeThumbnail(url)
             loadDuration(url)
+            ensurePlayable(url)
         }
         if added > 0 { setPlaylist(list, for: t) }
         return added
@@ -395,7 +495,7 @@ final class AppModel: ObservableObject {
         let panel = NSOpenPanel()
         panel.title = "Add videos to the \(t == .home ? "Home Screen" : "Lock Screen") playlist"
         panel.message = "Choose up to \(room) more video\(room == 1 ? "" : "s")."
-        panel.allowedContentTypes = [.mpeg4Movie, .quickTimeMovie, UTType("com.apple.m4v-video") ?? .movie]
+        panel.allowedContentTypes = Self.videoTypes
         panel.allowsMultipleSelection = true
         NSApp.activate(ignoringOtherApps: true)
         guard panel.runModal() == .OK else { return }
@@ -411,7 +511,7 @@ final class AppModel: ObservableObject {
     private func loadDuration(_ url: URL) {
         guard durations[url] == nil else { return }
         Task { @MainActor [weak self] in
-            let seconds = (try? await AVURLAsset(url: url).load(.duration).seconds) ?? 0
+            let seconds = (try? await AVURLAsset(url: VideoCompat.playableURL(url)).load(.duration).seconds) ?? 0
             if seconds.isFinite, seconds > 0 { self?.durations[url] = seconds }
         }
     }
@@ -425,7 +525,7 @@ final class AppModel: ObservableObject {
     func chooseVideo() {
         let panel = NSOpenPanel()
         panel.title = "Choose a wallpaper video"
-        panel.allowedContentTypes = [.mpeg4Movie, .quickTimeMovie, UTType("com.apple.m4v-video") ?? .movie]
+        panel.allowedContentTypes = Self.videoTypes
         panel.allowsMultipleSelection = false
         NSApp.activate(ignoringOtherApps: true)
         guard panel.runModal() == .OK, let url = panel.url else { return }

@@ -56,7 +56,9 @@ final class SelfTestDelegate: NSObject, NSApplicationDelegate {
         // Never start the real screen saver (it would lock this Mac): count launches instead.
         LockScreenManager.launchScreenSaver = { SelfTestDelegate.saverLaunches += 1 }
 
+        VideoCompat.convertedDir = tmp.appendingPathComponent("converted")
         let model = AppModel()
+        model.alertsEnabled = false
         let wp = model.wallpaper
         let player = wp.player
 
@@ -215,6 +217,16 @@ final class SelfTestDelegate: NSObject, NSApplicationDelegate {
               "now \(model.currentVideo?.lastPathComponent ?? "nil")")
         model.shuffleMinutes = 0
 
+        // Restart resumes a playlist video that isn't in the chosen folder
+        let outside = extras[1]
+        if FileManager.default.fileExists(atPath: outside.path) {
+            model.addToPlaylist([outside])
+            model.pick(outside)
+            let resumed = AppModel()                       // what a relaunch reads from settings
+            resumed.alertsEnabled = false
+            check("restart: resumes the playlist video that was playing", resumed.currentVideo == outside)
+            resumed.wallpaper.clearVideo()
+        }
         model.playlist.forEach { model.removeFromPlaylist($0) }
         model.addToPlaylist([clips[0]])
         model.pick(clips[0])
@@ -263,6 +275,9 @@ final class SelfTestDelegate: NSObject, NSApplicationDelegate {
 
         // 15. Lock screen + screen saver
         await lockTests(model: model, applied: { applied }, resetApplied: { applied = [] })
+
+        // 16. Videos the Mac can't play (AV1 / VP9 / WebM) → converted copies
+        await compatTests(model: model, tmp: tmp)
 
         try? FileManager.default.removeItem(at: tmp)
         UserDefaults().removePersistentDomain(forName: suite)
@@ -462,5 +477,84 @@ final class SelfTestDelegate: NSObject, NSApplicationDelegate {
 
         model.setLockMode(.sameAsHome)
         check("back to same as home", model.lockMode == .sameAsHome && model.lockVideoName == model.currentVideo?.deletingPathExtension().lastPathComponent)
+    }
+
+    @MainActor
+    private func compatTests(model: AppModel, tmp: URL) async {
+        guard let ffmpeg = VideoCompat.ffmpegPath else {
+            print("SKIP  conversion tests (ffmpeg not installed)")
+            return
+        }
+        let dir = tmp.appendingPathComponent("compat")
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        func make(_ name: String, _ codecArgs: [String]) -> URL {
+            let out = dir.appendingPathComponent(name)
+            let p = Process()
+            p.executableURL = URL(fileURLWithPath: ffmpeg)
+            p.arguments = ["-v", "error", "-y", "-f", "lavfi", "-i", "testsrc2=size=1280x720:rate=30", "-t", "1.5"] + codecArgs + [out.path]
+            try? p.run(); p.waitUntilExit()
+            return out
+        }
+        let av1a = make("av1-a.mp4", ["-c:v", "libsvtav1", "-preset", "12", "-pix_fmt", "yuv420p"])
+        let av1b = make("av1-b.mp4", ["-c:v", "libsvtav1", "-preset", "12", "-pix_fmt", "yuv420p"])
+        let av1c = make("av1-c.mp4", ["-c:v", "libsvtav1", "-preset", "12", "-pix_fmt", "yuv420p"])
+        let vp9 = make("vp9.webm", ["-c:v", "libvpx-vp9", "-deadline", "realtime", "-cpu-used", "8"])
+        let h264 = model.videos[0]
+
+        let fAV1 = await VideoCompat.unsupportedFormat(av1a)
+        let fWebM = await VideoCompat.unsupportedFormat(vp9)
+        let fH264 = await VideoCompat.unsupportedFormat(h264)
+        let av1Native = fAV1 == nil                        // M3 and newer decode AV1 themselves
+        check("compat: detects AV1 (or plays it natively on M3+)", fAV1 == "AV1" || av1Native, fAV1 ?? "native")
+        check("compat: detects WebM", fWebM == "WebM", fWebM ?? "nil")
+        check("compat: H.264 needs nothing", fH264 == nil)
+
+        // Direct conversion keeps resolution and is playable
+        if let copy = try? await VideoCompat.convert(vp9, progress: { _ in }) {
+            let size = try? await AVURLAsset(url: copy).loadTracks(withMediaType: .video).first?.load(.naturalSize)
+            let playable = await VideoCompat.unsupportedFormat(copy) == nil
+            check("convert: WebM/VP9 → playable HEVC, resolution kept",
+                  playable && size == CGSize(width: 1280, height: 720) && VideoCompat.playableURL(vp9) == copy,
+                  "\(size.map { "\(Int($0.width))×\(Int($0.height))" } ?? "?")")
+        } else {
+            check("convert: WebM/VP9 → playable HEVC, resolution kept", false, "conversion failed")
+        }
+
+        if !av1Native {
+            // Picking an AV1 video converts it automatically and plays the copy under the original name
+            model.pick(av1b)
+            for _ in 0..<200 where !(VideoCompat.hasPlayableCopy(av1b) && model.conversion == nil) { await wait(0.1) }
+            await wait(0.3)
+            let playing = (model.wallpaper.player.currentItem?.asset as? AVURLAsset)?.url
+            check("auto-convert: AV1 wallpaper converts and plays the copy",
+                  VideoCompat.hasPlayableCopy(av1b) && playing == VideoCompat.playableURL(av1b))
+            check("auto-convert: the app keeps the original name", model.currentVideo == av1b)
+            check("auto-convert: thumbnail made from the copy", model.thumbnail(for: av1b) != nil || {
+                return false }())
+
+            // Lock video: the screen saver gets a playable copy
+            model.setLockVideo(av1c)
+            for _ in 0..<200 where !(VideoCompat.hasPlayableCopy(av1c) && model.conversion == nil) { await wait(0.1) }
+            await wait(0.3)
+            let cfg = LockScreenManager.baseDir.appendingPathComponent("screensaver.json")
+            let video = (try? JSONSerialization.jsonObject(with: Data(contentsOf: cfg)) as? [String: Any])?["video"] as? String
+            let lockPlayable = video.map { URL(fileURLWithPath: $0) }
+            let lockOK: Bool
+            if let lockPlayable { lockOK = await VideoCompat.unsupportedFormat(lockPlayable) == nil } else { lockOK = false }
+            check("auto-convert: lock screen saver gets a playable copy", lockOK)
+            model.setLockMode(.sameAsHome)
+            model.pick(h264)
+        }
+
+        // No ffmpeg: clear message instead of a black wallpaper
+        let saved = VideoCompat.ffmpegCandidates
+        VideoCompat.ffmpegCandidates = []
+        let fresh = make("vp9-fresh.webm", ["-c:v", "libvpx-vp9", "-deadline", "realtime", "-cpu-used", "8"])
+        model.ensurePlayable(fresh)
+        for _ in 0..<50 where model.lastNotice == nil { await wait(0.1) }
+        check("no ffmpeg: explains instead of showing black", model.lastNotice?.contains("can't play on this Mac") == true,
+              model.lastNotice ?? "nil")
+        VideoCompat.ffmpegCandidates = saved
+        _ = av1a
     }
 }

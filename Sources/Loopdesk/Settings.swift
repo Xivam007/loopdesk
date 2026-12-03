@@ -5,7 +5,14 @@ enum Settings {
     /// Swappable so the self-test can use its own throwaway domain.
     static var d = UserDefaults.standard
 
-    static let videoExtensions: Set<String> = ["mp4", "mov", "m4v"]
+    /// mp4/mov/m4v play directly; webm/mkv (and AV1/VP9 inside mp4) are converted first (VideoCompat).
+    static let videoExtensions: Set<String> = ["mp4", "mov", "m4v", "webm", "mkv"]
+
+    /// Original video path → its converted, playable copy (see VideoCompat).
+    static var convertedVideos: [String: String] {
+        get { d.dictionary(forKey: "convertedVideos") as? [String: String] ?? [:] }
+        set { d.set(newValue, forKey: "convertedVideos") }
+    }
 
     /// Either a single video file or a folder of videos.
     static var sourcePath: String? {

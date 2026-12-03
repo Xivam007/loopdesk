@@ -60,6 +60,17 @@ struct MainView: View {
                 .foregroundStyle(.secondary)
                 .lineLimit(1)
                 .truncationMode(.middle)
+            if let job = model.conversion {
+                HStack(spacing: 10) {
+                    ProgressView(value: job.progress).frame(width: 160)
+                    Text("Converting “\(job.name)” (\(job.format) → HEVC, same resolution) so your Mac can play it… \(Int(job.progress * 100))%"
+                         + (job.queued > 0 ? " · \(job.queued) more waiting" : ""))
+                        .font(.callout)
+                        .lineLimit(1).truncationMode(.middle)
+                }
+                .padding(.horizontal, 10).padding(.vertical, 6)
+                .background(RoundedRectangle(cornerRadius: 8).fill(Color.accentColor.opacity(0.12)))
+            }
             HStack(spacing: 10) {
                 Button { model.chooseVideo() } label: { Label("Choose Video…", systemImage: "film") }
                 Button { model.chooseFolder() } label: { Label("Choose Folder…", systemImage: "folder") }
