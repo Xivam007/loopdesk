@@ -11,3 +11,9 @@ test-media/
 .swiftpm/
 *.xcodeproj/
 xcuserdata/
+
+# Design-review notes (local)
+.unslop-anything/
+
+# Local progress reports
+reports/

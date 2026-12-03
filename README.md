@@ -38,12 +38,13 @@ open ~/Applications/Loopdesk.app
 
 ## Using it
 
-Open **Loopdesk** from Launchpad, Spotlight or the Dock. The window has:
+Open **Loopdesk** from Launchpad, Spotlight or the Dock. The window is Liquid Glass laid over your live wallpaper: the background is your wallpaper itself, softly blurred and moving, and both screens play live. It follows light and dark mode. It has:
 
 - **Playback bar:** **Choose Video…** / **Choose Folder…** (File menu, ⌘O / ⇧⌘O) for one clip or a folder of `.mp4`, `.mov` or `.m4v` files, plus Show in Finder, **Next** (⌘N) and **Pause / Resume** (⌘P).
-- **Wallpaper assignments**, two cards side by side:
+- **Wallpaper assignments**, two equal panes side by side, with a dial between them:
   - **Home Screen:** the live desktop wallpaper, with its preview, clip name, a **Choose video…** button and a Playing / Paused badge.
-  - **Lock Screen:** what appears when your Mac is locked. **Use Home Screen video** (on by default) plays the same clip; turn it off and **Choose video…** to pick a separate one. **Play live wallpaper while Mac is locked** turns the live lock screen on or off (below).
+  - **The dial** between the two panes links them: click it to switch **Use Home Screen video** on ("Same video", chain icon) or off ("Separate"). Its ring fills as the Home video plays through its loop.
+  - **Lock Screen:** what appears when your Mac is locked. Linked, it plays the Home video; unlinked, use **Choose video…** to pick a separate one. **Play live wallpaper while Mac is locked** turns the live lock screen on or off (below).
 - **Wallpaper Library:** every wallpaper you've used or added, newest first (up to 60), as a strip of thumbnails. Each tile shows the video's **real** quality (4K / 1440p / 1080p badge, 60 fps, resolution, length) and its format status (e.g. "AV1 · converted"), so a "4K" file name that's really 1080p is obvious. Click a tile to set it as the Home Screen wallpaper; hover for **Set as Lock Screen**; right-click to add it to a playlist, show it in Finder or remove it. **Home** / **Lock** chips mark what's in use. Videos you choose anywhere join automatically; you can also drop videos from Finder onto it or use **Add Videos…**, and search once it grows.
 - **Videos in <folder>:** a thumbnail grid when you choose a folder with several clips (click one to use it).
 - **Settings:** pause on battery power, pause when the desktop is covered, open at login, **hide app from Dock** (Loopdesk keeps running with no Dock icon; open the window from the menu-bar icon, Launchpad or Spotlight), and **Shuffle videos**: Off, every minute, 5, 15 or 30 minutes, every hour, or after each video plays.
@@ -52,7 +53,7 @@ Open **Loopdesk** from Launchpad, Spotlight or the Dock. The window has:
   - **Home Screen:** click a tile to play it now. The schedule (and Next) steps through the playlist in your order, or randomly. With an empty playlist, Shuffle and Next use the chosen folder.
   - **Lock Screen:** click a tile to make it the lock video. While your Mac is locked, the Loopdesk screen saver rotates through this playlist on the Lock Screen schedule (every N minutes or after each video), in your order or randomly. This applies when "Use Home Screen video" is off and live lock is on; otherwise the playlist is kept as is.
 
-Closing the window keeps the wallpaper playing. Click the Dock icon or open the app again to bring it back; quit with ⌘Q to stop the wallpaper. A menu-bar icon gives quick Pause, Next, Choose Video and Lock while the window is closed.
+The green window button enters full screen (also Window → Enter Full Screen, ⌃⌘F), including when Loopdesk is hidden from the Dock. Closing the window keeps the wallpaper playing. Click the Dock icon or open the app again to bring it back; quit with ⌘Q to stop the wallpaper. A menu-bar icon gives quick Pause, Next, Choose Video and Lock while the window is closed.
 
 Videos are always muted and fill the screen (edges are cropped to keep the shape). Keep them somewhere other than Desktop, Documents or Downloads, for example `~/Movies/Loopdesk`, or macOS will ask for folder access the first time.
 
@@ -106,6 +107,7 @@ Launch options for scripting: `--video <file>` sets the home video; `--scroll-to
 | `Sources/Loopdesk/WallpaperController.swift` | One borderless window per screen at desktop window level (behind Finder icons, on all Spaces, ignores clicks), each with an `AVPlayerLayer` on a shared `AVQueuePlayer` + `AVPlayerLooper`. Rebuilds windows when displays change; tracks pause reasons. |
 | `Sources/Loopdesk/AppModel.swift` | Shared state and actions for the window and menus: video source, pickers, thumbnails, pausing, shuffle, login item, lock screen. |
 | `Sources/Loopdesk/MainView.swift` | SwiftUI main window. |
+| `Sources/Loopdesk/Theme.swift` | The look: Liquid Glass panels, capsules and buttons (system glass on macOS 26+, frosted fallback before), the live blurred wallpaper backdrop, video surfaces, the liquid Home/Lock switch. |
 | `Sources/Loopdesk/LibraryView.swift` | Wallpaper Library strip: quality badges, Home/Lock chips, set/assign actions, Finder drop, search. |
 | `Sources/Loopdesk/PlaylistView.swift` | Wallpaper Playlist card: numbered tiles, drag to reorder, Finder drop, add/remove. |
 | `Sources/Loopdesk/AppDelegate.swift` | App lifecycle, main menu, window on launch/reopen, menu-bar extra. |

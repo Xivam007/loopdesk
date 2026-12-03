@@ -12,166 +12,159 @@ struct PlaylistView: View {
     @State private var hovered: URL?
     @State private var dropTarget: Int?          // slot index highlighted while dragging over it
 
-    private let accent = Color.purple
     private static let tilePrefix = "loopdesk-playlist:"
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 14) {
+        VStack(alignment: .leading, spacing: 12) {
             header
-            HStack(alignment: .top, spacing: 12) {
+            VStack(spacing: 6) {
                 ForEach(0..<AppModel.playlistLimit, id: \.self) { slot in
                     if slot < list.count {
-                        tile(list[slot], index: slot)
+                        row(list[slot], index: slot)
                     } else {
-                        emptySlot(slot)
+                        emptyRow(slot)
                     }
                 }
             }
             Text(statusLine)
                 .font(.callout)
-                .foregroundStyle(.secondary)
+                .foregroundStyle(Theme.inkSoft)
                 .fixedSize(horizontal: false, vertical: true)
         }
-        .padding(16)
-        .background(RoundedRectangle(cornerRadius: 12).fill(accent.opacity(0.06)))
-        .overlay(RoundedRectangle(cornerRadius: 12).stroke(accent.opacity(0.45), lineWidth: 1))
     }
 
     // MARK: Header
 
     private var header: some View {
         HStack(alignment: .center, spacing: 12) {
-            Image(systemName: "square.stack.3d.up.fill")
-                .font(.system(size: 22))
-                .foregroundStyle(accent)
-                .frame(width: 40, height: 40)
-                .background(RoundedRectangle(cornerRadius: 9).fill(accent.opacity(0.15)))
-            VStack(alignment: .leading, spacing: 2) {
-                HStack(spacing: 8) {
-                    Text("Wallpaper Playlist").font(.title3.bold())
-                    Text("\(list.count) Video\(list.count == 1 ? "" : "s")")
-                        .font(.caption.weight(.semibold))
-                        .padding(.horizontal, 8).padding(.vertical, 2)
-                        .background(Capsule().fill(accent.opacity(0.85)))
-                        .foregroundStyle(.white)
-                }
-                Text("Add up to \(AppModel.playlistLimit) live wallpapers for the \(isLock ? "Lock Screen" : "Home Screen") and drag to arrange the playback order.")
-                    .font(.callout).foregroundStyle(.secondary)
+            HStack(alignment: .firstTextBaseline, spacing: 10) {
+                Text("Playlist").font(Theme.display(.title2)).lineLimit(1).fixedSize()
+                Text("\(list.count) of \(AppModel.playlistLimit)").font(Theme.readout(.callout)).foregroundStyle(Theme.inkSoft)
+                    .fixedSize()
+                Label(isLock ? "Lock Screen" : "Home Screen", systemImage: isLock ? "lock" : "display")
+                    .font(.caption.weight(.semibold))
+                    .lineLimit(1)
+                    .fixedSize()
+                    .padding(.horizontal, 9).padding(.vertical, 4)
+                    .glassCapsule()
             }
             Spacer(minLength: 12)
             Toggle("Random order", isOn: Binding(get: { model.isRandom(for: target) },
                                                  set: { model.setRandom($0, for: target) }))
                 .toggleStyle(.switch)
+                .lineLimit(1)
+                .fixedSize()
                 .help("Off: play in the order shown. On: pick a random video each time.")
             Button { model.chooseVideosForPlaylist(for: target) } label: { Label("Add Video", systemImage: "plus") }
+                .glassButton()
                 .disabled(model.isFull(for: target))
                 .help(model.isFull(for: target) ? "The playlist is full (5 videos). Remove one to add another." : "Add videos")
         }
     }
 
-    // MARK: Tiles
+    // MARK: Rows
 
-    private func tile(_ url: URL, index: Int) -> some View {
+    private func row(_ url: URL, index: Int) -> some View {
         let isCurrent = url == model.currentVideo(for: target)
         let missing = !FileManager.default.fileExists(atPath: url.path)
-        return VStack(alignment: .leading, spacing: 6) {
-            HStack(alignment: .center, spacing: 6) {
-                Image(systemName: "line.3.horizontal")
-                    .font(.caption)
-                    .foregroundStyle(.tertiary)
-                    .help("Drag to reorder")
-                ZStack(alignment: .topLeading) {
-                    RoundedRectangle(cornerRadius: 7).fill(Color.black.opacity(0.85))
-                    if let image = model.thumbnail(for: url) {
-                        Image(nsImage: image).resizable().aspectRatio(contentMode: .fill)
-                    } else if missing {
-                        Image(systemName: "exclamationmark.triangle").foregroundStyle(.orange)
-                            .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    } else {
-                        ProgressView().controlSize(.small).frame(maxWidth: .infinity, maxHeight: .infinity)
-                    }
-                    Text("\(index + 1)")
-                        .font(.caption.bold())
-                        .foregroundStyle(.white)
-                        .frame(width: 22, height: 22)
-                        .background(RoundedRectangle(cornerRadius: 5).fill(isCurrent ? accent : Color.black.opacity(0.65)))
-                        .padding(5)
-                }
-                .aspectRatio(16 / 9, contentMode: .fit)
-                .clipShape(RoundedRectangle(cornerRadius: 7))
-                .overlay(alignment: .topTrailing) {
-                    if hovered == url {
-                        Button { model.removeFromPlaylist(url, for: target) } label: {
-                            Image(systemName: "xmark.circle.fill").font(.title3)
-                                .symbolRenderingMode(.palette)
-                                .foregroundStyle(.white, Color.black.opacity(0.7))
-                        }
-                        .buttonStyle(.plain)
-                        .padding(4)
-                        .help("Remove from playlist")
-                    }
-                }
-            }
-            Text(url.deletingPathExtension().lastPathComponent)
-                .font(.callout.weight(.medium))
-                .lineLimit(1).truncationMode(.middle)
-            HStack(spacing: 4) {
-                if missing {
-                    Label("File missing", systemImage: "exclamationmark.triangle.fill").foregroundStyle(.orange)
+        return HStack(spacing: 12) {
+            Image(systemName: "line.3.horizontal")
+                .foregroundStyle(Theme.inkFaint)
+                .help("Drag to reorder")
+            Text("\(index + 1)")
+                .font(.system(.title3, design: .rounded).weight(.heavy))
+                .monospacedDigit()
+                .foregroundStyle(isCurrent ? Theme.sun : Theme.ink)
+                .frame(width: 22)
+            ZStack {
+                Color.black
+                if let image = model.thumbnail(for: url) {
+                    Image(nsImage: image).resizable().aspectRatio(contentMode: .fill)
+                } else if missing {
+                    Image(systemName: "exclamationmark.triangle").foregroundStyle(Theme.warn)
                 } else {
-                    Image(systemName: "film")
-                    Text(durationText(model.durations[url]))
-                    if isCurrent {
-                        Spacer(minLength: 4)
-                        Text(isLock ? "Lock video" : "Now playing").foregroundStyle(accent)
-                    }
+                    ProgressView().controlSize(.small)
                 }
             }
-            .font(.caption)
-            .foregroundStyle(.secondary)
+            .frame(width: 96, height: 54)
+            .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous)
+                .strokeBorder(isCurrent ? Theme.sun : Color.white.opacity(0.3), lineWidth: isCurrent ? 2.5 : 1))
+            VStack(alignment: .leading, spacing: 2) {
+                Text(url.deletingPathExtension().lastPathComponent)
+                    .font(.callout.weight(.semibold))
+                    .lineLimit(1).truncationMode(.middle)
+                if missing {
+                    Label("File missing", systemImage: "exclamationmark.triangle.fill")
+                        .font(.caption).foregroundStyle(Theme.warn)
+                } else {
+                    HStack(spacing: 8) {
+                        Text(durationText(model.durations[url])).font(Theme.readout(.caption))
+                        if isCurrent {
+                            Label(isLock ? "Lock video" : "Now playing", systemImage: isLock ? "lock.fill" : "play.fill")
+                                .font(.caption.weight(.semibold))
+                                .foregroundStyle(Theme.sun)
+                        }
+                    }
+                    .foregroundStyle(Theme.inkSoft)
+                }
+            }
+            Spacer(minLength: 8)
+            Button { model.removeFromPlaylist(url, for: target) } label: {
+                Image(systemName: "xmark").font(.caption.weight(.bold))
+            }
+            .glassButton()
+            .opacity(hovered == url ? 1 : 0.55)
+            .help("Remove from playlist")
+            .accessibilityLabel("Remove from playlist")
         }
-        .padding(8)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(RoundedRectangle(cornerRadius: 9).fill(Color.primary.opacity(isCurrent ? 0.08 : 0.04)))
-        .overlay(RoundedRectangle(cornerRadius: 9)
-            .stroke(dropTarget == index ? accent : (isCurrent ? accent : Color.primary.opacity(0.10)),
-                    lineWidth: dropTarget == index || isCurrent ? 2 : 1))
+        .padding(.horizontal, 12).padding(.vertical, 8)
+        .background(RoundedRectangle(cornerRadius: 16, style: .continuous)
+            .fill(Color.primary.opacity(isCurrent ? 0.08 : (hovered == url ? 0.05 : 0.0))))
+        .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous)
+            .strokeBorder(dropTarget == index ? Theme.wave : Color.clear, lineWidth: 2))
         .contentShape(Rectangle())
         .onHover { hovered = $0 ? url : (hovered == url ? nil : hovered) }
         .onTapGesture { if !missing { model.playFromPlaylist(url, for: target) } }
         .help(missing ? url.path : (isLock ? "Click to make this the lock video. Drag to reorder." : "Click to play now. Drag to reorder."))
         .draggable(Self.tilePrefix + url.path) {
             Text(url.deletingPathExtension().lastPathComponent)
-                .padding(6).background(RoundedRectangle(cornerRadius: 6).fill(accent.opacity(0.8)))
+                .padding(8).glassCapsule()
         }
         .dropDestination(for: String.self) { items, _ in handleDrop(items, at: index) } isTargeted: { on in
             dropTarget = on ? index : (dropTarget == index ? nil : dropTarget)
         }
         .contextMenu {
             Button(isLock ? "Use as Lock Video" : "Play Now") { model.playFromPlaylist(url, for: target) }.disabled(missing)
-            Button("Move Left") { model.movePlaylistItem(url, to: index - 1, for: target) }.disabled(index == 0)
-            Button("Move Right") { model.movePlaylistItem(url, to: index + 1, for: target) }.disabled(index == list.count - 1)
+            Button("Move Up") { model.movePlaylistItem(url, to: index - 1, for: target) }.disabled(index == 0)
+            Button("Move Down") { model.movePlaylistItem(url, to: index + 1, for: target) }.disabled(index == list.count - 1)
             Button("Show in Finder") { NSWorkspace.shared.activateFileViewerSelecting([url]) }.disabled(missing)
             Divider()
             Button("Remove from Playlist") { model.removeFromPlaylist(url, for: target) }
         }
     }
 
-    private func emptySlot(_ slot: Int) -> some View {
+    private func emptyRow(_ slot: Int) -> some View {
         let first = slot == list.count
         return Button { model.chooseVideosForPlaylist(for: target) } label: {
-            VStack(spacing: 6) {
-                Image(systemName: "plus").font(.title3)
-                Text(first ? "Add or drop a video" : "Empty slot").font(.caption)
+            HStack(spacing: 12) {
+                Image(systemName: "line.3.horizontal").opacity(0)
+                Text("\(slot + 1)")
+                    .font(.system(.title3, design: .rounded).weight(.heavy))
+                    .monospacedDigit()
+                    .frame(width: 22)
+                Image(systemName: "plus.circle")
+                Text(first ? "Add or drop a video" : "Empty").font(.callout)
+                Spacer()
             }
-            .foregroundStyle(first ? AnyShapeStyle(accent) : AnyShapeStyle(.tertiary))
-            .frame(maxWidth: .infinity, minHeight: 120)
+            .foregroundStyle(first ? Theme.wave : Theme.inkFaint)
+            .padding(.horizontal, 12).frame(minHeight: 44)
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .background(RoundedRectangle(cornerRadius: 9)
-            .strokeBorder(dropTarget == slot ? accent : Color.primary.opacity(0.18),
-                          style: StrokeStyle(lineWidth: dropTarget == slot ? 2 : 1, dash: [5, 4])))
+        .background(RoundedRectangle(cornerRadius: 16, style: .continuous)
+            .strokeBorder(dropTarget == slot ? Theme.wave : Theme.hairline,
+                          style: StrokeStyle(lineWidth: dropTarget == slot ? 2 : 1, dash: [6, 5])))
         .dropDestination(for: String.self) { items, _ in handleDrop(items, at: slot) } isTargeted: { on in
             dropTarget = on ? slot : (dropTarget == slot ? nil : dropTarget)
         }

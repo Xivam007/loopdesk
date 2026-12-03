@@ -20,22 +20,18 @@ struct LibraryView: View {
             if model.library.isEmpty {
                 emptyState
             } else if items.isEmpty {
-                Text("No wallpapers match “\(search)”.").font(.callout).foregroundStyle(.secondary)
+                Text("No wallpapers match “\(search)”.").font(.callout).foregroundStyle(Theme.inkSoft)
                     .frame(maxWidth: .infinity, minHeight: 60)
             } else {
-                ScrollView(.horizontal, showsIndicators: true) {
-                    LazyHStack(alignment: .top, spacing: 12) {
-                        ForEach(items, id: \.self) { tile($0) }
-                    }
-                    .padding(.bottom, 6)
+                LazyVGrid(columns: [GridItem(.adaptive(minimum: 178, maximum: 260), spacing: 16)],
+                          alignment: .leading, spacing: 18) {
+                    ForEach(items, id: \.self) { tile($0) }
                 }
+                .padding(6)
+                .overlay(RoundedRectangle(cornerRadius: 20, style: .continuous)
+                    .strokeBorder(dropTargeted ? Theme.wave : Color.clear, lineWidth: 2))
             }
         }
-        .padding(20)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(RoundedRectangle(cornerRadius: 14).fill(Color.primary.opacity(0.035)))
-        .overlay(RoundedRectangle(cornerRadius: 14)
-            .stroke(dropTargeted ? Color.accentColor : Color.primary.opacity(0.10), lineWidth: dropTargeted ? 2 : 1))
         .dropDestination(for: URL.self) { urls, _ in
             let videos = urls.filter(AppModel.isVideo)
             model.addToLibrary(videos)
@@ -47,32 +43,22 @@ struct LibraryView: View {
     // MARK: Header
 
     private var header: some View {
-        HStack(alignment: .center, spacing: 14) {
-            Image(systemName: "photo.on.rectangle.angled")
-                .font(.system(size: 26))
-                .foregroundStyle(Color.accentColor)
-                .frame(width: 40)
-            VStack(alignment: .leading, spacing: 2) {
-                HStack(spacing: 8) {
-                    Text("WALLPAPER LIBRARY").font(.headline.weight(.bold))
-                    if !model.library.isEmpty {
-                        Text("\(model.library.count)")
-                            .font(.caption.weight(.semibold))
-                            .padding(.horizontal, 7).padding(.vertical, 1)
-                            .background(Capsule().fill(Color.accentColor.opacity(0.85)))
-                            .foregroundStyle(.white)
-                    }
+        HStack(alignment: .center, spacing: 12) {
+            HStack(alignment: .firstTextBaseline, spacing: 10) {
+                Text("Library").font(Theme.display(.title2))
+                if !model.library.isEmpty {
+                    Text("\(model.library.count)").font(Theme.readout(.callout)).foregroundStyle(Theme.inkSoft)
                 }
-                Text("Every wallpaper you've used, with its real quality. Click to set it on the Home Screen.")
-                    .font(.subheadline).foregroundStyle(.secondary)
+                Text("Click one to set it on the Home Screen").font(.callout).foregroundStyle(Theme.inkSoft)
             }
             Spacer(minLength: 12)
             if model.library.count > 6 {
                 TextField("Search", text: $search)
                     .textFieldStyle(.roundedBorder)
-                    .frame(width: 160)
+                    .frame(width: 170)
             }
             Button { model.chooseVideosForLibrary() } label: { Label("Add Videos…", systemImage: "plus") }
+                .glassButton(prominent: true)
         }
     }
 
@@ -82,13 +68,13 @@ struct LibraryView: View {
                 Image(systemName: "tray.and.arrow.down").font(.title2)
                 Text("Drop videos here or click to add them. Wallpapers you use show up here too.").font(.callout)
             }
-            .foregroundStyle(.secondary)
+            .foregroundStyle(Theme.inkSoft)
             .frame(maxWidth: .infinity, minHeight: 100)
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .background(RoundedRectangle(cornerRadius: 10)
-            .strokeBorder(Color.primary.opacity(0.18), style: StrokeStyle(lineWidth: 1, dash: [5, 4])))
+        .background(RoundedRectangle(cornerRadius: 18, style: .continuous)
+            .strokeBorder(dropTargeted ? Theme.wave : Theme.inkFaint, style: StrokeStyle(lineWidth: dropTargeted ? 2 : 1, dash: [6, 5])))
     }
 
     // MARK: Tile
@@ -100,33 +86,36 @@ struct LibraryView: View {
         let isLock = url == model.currentVideo(for: .lock) && model.lockMode == .separate
         return VStack(alignment: .leading, spacing: 6) {
             ZStack {
-                RoundedRectangle(cornerRadius: 8).fill(Color.black.opacity(0.85))
+                Color.black
                 if let image = model.thumbnail(for: url) {
                     Image(nsImage: image).resizable().aspectRatio(contentMode: .fill)
                 } else {
                     Image(systemName: missing ? "exclamationmark.triangle" : "film")
-                        .foregroundStyle(missing ? AnyShapeStyle(.orange) : AnyShapeStyle(.secondary))
+                        .foregroundStyle(missing ? Theme.warn : Theme.inkFaint)
                 }
             }
-            .frame(width: 192, height: 108)
-            .clipShape(RoundedRectangle(cornerRadius: 8))
+            .aspectRatio(16 / 9, contentMode: .fit)
+            .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
             .overlay(alignment: .topLeading) { badges(info) }
             .overlay(alignment: .bottomLeading) { inUseChips(home: isHome, lock: isLock) }
             .overlay(alignment: .topTrailing) {
                 if hovered == url, !missing { hoverButtons(url) }
             }
-            .overlay(RoundedRectangle(cornerRadius: 8)
-                .stroke(isHome ? Color.accentColor : Color.primary.opacity(0.10), lineWidth: isHome ? 2 : 1))
+            .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous)
+                .strokeBorder(isHome ? Theme.sun : Color.white.opacity(0.3), lineWidth: isHome ? 3 : 1))
+            .shadow(color: .black.opacity(isHome ? 0.25 : 0.14), radius: isHome ? 12 : 6, y: 4)
+            .scaleEffect(hovered == url ? 1.025 : 1)
+            .animation(.spring(response: 0.3, dampingFraction: 0.7), value: hovered)
 
             Text(url.deletingPathExtension().lastPathComponent)
                 .font(.callout.weight(.medium))
                 .lineLimit(1).truncationMode(.middle)
-                .frame(width: 192, alignment: .leading)
+                .frame(maxWidth: .infinity, alignment: .leading)
             Text(detailLine(url, info: info, missing: missing))
-                .font(.caption)
-                .foregroundStyle(formatWarning(url, info) ? AnyShapeStyle(.orange) : AnyShapeStyle(.secondary))
+                .font(Theme.readout(.caption2))
+                .foregroundStyle(formatWarning(url, info) ? Theme.warn : Theme.inkSoft)
                 .lineLimit(1)
-                .frame(width: 192, alignment: .leading)
+                .frame(maxWidth: .infinity, alignment: .leading)
         }
         .contentShape(Rectangle())
         .onHover { hovered = $0 ? url : (hovered == url ? nil : hovered) }
@@ -153,15 +142,15 @@ struct LibraryView: View {
             }
             if let info, info.fps >= 50 { badge("\(Int(info.fps.rounded())) fps", highlight: false) }
         }
-        .padding(6)
+        .padding(8)
     }
 
     private func badge(_ text: String, highlight: Bool) -> some View {
         Text(text)
-            .font(.caption2.weight(.bold))
-            .padding(.horizontal, 6).padding(.vertical, 2)
-            .background(RoundedRectangle(cornerRadius: 4).fill(highlight ? Color.accentColor : Color.black.opacity(0.65)))
-            .foregroundStyle(.white)
+            .font(Theme.readout(.caption2, weight: .bold))
+            .padding(.horizontal, 7).padding(.vertical, 3)
+            .foregroundStyle(Color.white)
+            .glassCapsule(tint: highlight ? Theme.sun : nil)
     }
 
     @ViewBuilder private func inUseChips(home: Bool, lock: Bool) -> some View {
@@ -177,9 +166,9 @@ struct LibraryView: View {
     private func chip(_ text: String, icon: String) -> some View {
         Label(text, systemImage: icon)
             .font(.caption2.weight(.semibold))
-            .padding(.horizontal, 6).padding(.vertical, 2)
-            .background(Capsule().fill(Color.black.opacity(0.7)))
+            .padding(.horizontal, 7).padding(.vertical, 3)
             .foregroundStyle(.white)
+            .glassCapsule()
     }
 
     private func hoverButtons(_ url: URL) -> some View {
@@ -194,12 +183,13 @@ struct LibraryView: View {
         Button(action: action) {
             Image(systemName: icon)
                 .font(.caption.weight(.semibold))
-                .frame(width: 24, height: 22)
-                .background(RoundedRectangle(cornerRadius: 5).fill(Color.black.opacity(0.7)))
+                .frame(width: 28, height: 26)
                 .foregroundStyle(.white)
+                .glassCapsule()
         }
         .buttonStyle(.plain)
         .help(help)
+        .accessibilityLabel(help)
     }
 
     // MARK: Text

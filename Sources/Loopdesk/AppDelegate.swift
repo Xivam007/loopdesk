@@ -40,6 +40,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     /// ⌃⌥⌘L and the menu-bar icon keep working. Shown: a regular app with a Dock icon.
     func applyDockVisibility(hidden: Bool) {
         NSApp.setActivationPolicy(hidden ? .accessory : .regular)
+        window?.collectionBehavior.insert(.fullScreenPrimary)
         Log.write(hidden ? "hidden from Dock" : "shown in Dock")
         // Changing the policy can send the window behind other apps; bring it back if it was open.
         DispatchQueue.main.async { [weak self] in
@@ -56,19 +57,40 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             win.title = "Loopdesk"
             win.styleMask = [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView]
             win.titlebarAppearsTransparent = true
-            win.setContentSize(NSSize(width: 1040, height: 900))
-            win.contentMinSize = NSSize(width: 940, height: 640)
+            // Glass over the live wallpaper: no title text (the glass toolbar sits in that strip),
+            // follows light / dark mode.
+            win.titleVisibility = .hidden
+            // Real full screen from the green button, even when hidden from the Dock (an accessory app's
+            // windows otherwise only "fill" the screen).
+            win.collectionBehavior.remove([.fullScreenAuxiliary, .fullScreenNone])
+            win.collectionBehavior.insert(.fullScreenPrimary)
+            win.setContentSize(NSSize(width: 1120, height: 920))
+            win.contentMinSize = NSSize(width: 980, height: 680)
             win.isReleasedWhenClosed = false
             win.setFrameAutosaveName("LoopdeskMainWindow")
             // Restore the last size/position, but never smaller than the two-column layout needs.
-            if !win.setFrameUsingName("LoopdeskMainWindow") || win.contentLayoutRect.width < 940 {
-                win.setContentSize(NSSize(width: 1040, height: 900))
+            if !win.setFrameUsingName("LoopdeskMainWindow") || win.contentLayoutRect.width < 980 {
+                win.setContentSize(NSSize(width: 1120, height: 920))
                 win.center()
             }
             window = win
+            for (name, label) in [(NSWindow.willEnterFullScreenNotification, "will enter"),
+                                  (NSWindow.didEnterFullScreenNotification, "did enter"),
+                                  (NSWindow.didExitFullScreenNotification, "did exit")] {
+                NotificationCenter.default.addObserver(forName: name, object: win, queue: .main) { _ in
+                    Log.write("full screen: \(label)")
+                }
+            }
         }
         NSApp.activate(ignoringOtherApps: true)
         window?.makeKeyAndOrderFront(nil)
+        if CommandLine.arguments.contains("--fullscreen"), window?.styleMask.contains(.fullScreen) == false {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { [weak self] in
+                guard let w = self?.window else { return }
+                Log.write("fullscreen request: behavior=\(w.collectionBehavior.rawValue) key=\(w.isKeyWindow) active=\(NSApp.isActive) max=\(w.maxSize) contentMax=\(w.contentMaxSize)")
+                w.toggleFullScreen(nil)
+            }
+        }
         DispatchQueue.main.async { [weak self] in self?.window?.makeFirstResponder(nil) }   // no field focused on open
     }
 
@@ -115,6 +137,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let windowItem = NSMenuItem()
         let windowMenu = NSMenu(title: "Window")
         windowMenu.addItem(withTitle: "Minimize", action: #selector(NSWindow.performMiniaturize(_:)), keyEquivalent: "m")
+        let fullScreen = windowMenu.addItem(withTitle: "Enter Full Screen", action: #selector(NSWindow.toggleFullScreen(_:)), keyEquivalent: "f")
+        fullScreen.keyEquivalentModifierMask = [.control, .command]
         addItem(windowMenu, "Loopdesk", #selector(showWindow), key: "0")
         windowItem.submenu = windowMenu
         main.addItem(windowItem)
