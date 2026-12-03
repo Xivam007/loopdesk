@@ -81,7 +81,10 @@ final class AppModel: ObservableObject {
 
     init() {
         wallpaper.onStateChange = { [weak self] in self?.refresh() }
-        wallpaper.onShow = { [weak self] url in self?.ensurePlayable(url) }
+        wallpaper.onShow = { [weak self] url in
+            self?.ensurePlayable(url)
+            self?.addToLibrary([url])
+        }
         power = PowerMonitor { [weak self] onBattery in
             guard let self else { return }
             self.wallpaper.setPaused(self.pauseOnBattery && onBattery, reason: .battery)
@@ -108,6 +111,7 @@ final class AppModel: ObservableObject {
         }
         (playlist + lockPlaylist).forEach { makeThumbnail($0); loadDuration($0) }
         (playlist + lockPlaylist).forEach(ensurePlayable)
+        seedLibrary()
         if let p = lock.separateSourcePath { ensurePlayable(URL(fileURLWithPath: p)) }
 
         lock.onChange = { [weak self] in DispatchQueue.main.async { self?.refreshLock() } }
@@ -201,6 +205,7 @@ final class AppModel: ObservableObject {
 
     func setLockVideo(_ url: URL) {
         ensurePlayable(url)
+        addToLibrary([url])
         lock.separateSourcePath = url.path
         lock.mode = .separate
         syncLock()
@@ -319,6 +324,116 @@ final class AppModel: ObservableObject {
         return videos.count > 1
     }
 
+    // MARK: Wallpaper Library
+
+    static let libraryLimit = 60
+    @Published private(set) var library: [URL] = Settings.libraryPaths.map { URL(fileURLWithPath: $0) }
+
+    /// What the library shows about a video: its real size, frame rate, length and format status.
+    struct VideoInfo: Equatable {
+        var width = 0, height = 0
+        var fps: Double = 0
+        var duration: Double = 0
+        var unsupportedFormat: String?          // e.g. "AV1" when the Mac can't decode it
+
+        /// "4K", "1440p", "1080p", "720p" or "SD", by the shorter side (portrait videos count too).
+        var quality: String { AppModel.qualityLabel(width: width, height: height) }
+    }
+    @Published private(set) var videoInfo: [URL: VideoInfo] = [:]
+
+    static func qualityLabel(width: Int, height: Int) -> String {
+        let short = min(width, height), long = max(width, height)
+        switch true {
+        case short >= 4320 || long >= 7680: return "8K"
+        case short >= 2160 || long >= 3840: return "4K"
+        case short >= 1440: return "1440p"
+        case short >= 1080: return "1080p"
+        case short >= 720: return "720p"
+        case short > 0: return "SD"
+        default: return ""
+        }
+    }
+
+    /// Adds videos to the front of the library (newest first), skipping non-videos and duplicates.
+    func addToLibrary(_ urls: [URL]) {
+        var list = library
+        var changed = false
+        for url in urls.reversed() where Self.isVideo(url) && !list.contains(url) {
+            list.insert(url, at: 0)
+            changed = true
+            makeThumbnail(url)
+            loadInfo(url)
+        }
+        guard changed else { return }
+        if list.count > Self.libraryLimit { list = Array(list.prefix(Self.libraryLimit)) }
+        library = list
+        Settings.libraryPaths = list.map(\.path)
+    }
+
+    func removeFromLibrary(_ url: URL) {
+        library.removeAll { $0 == url }
+        Settings.libraryPaths = library.map(\.path)
+    }
+
+    func chooseVideosForLibrary() {
+        let panel = NSOpenPanel()
+        panel.title = "Add videos to the Wallpaper Library"
+        panel.allowedContentTypes = Self.videoTypes
+        panel.allowsMultipleSelection = true
+        NSApp.activate(ignoringOtherApps: true)
+        guard panel.runModal() == .OK else { return }
+        addToLibrary(panel.urls)
+        panel.urls.forEach(ensurePlayable)
+    }
+
+    /// Switch the Home Screen source to a video or folder path, keeping the current clip if it's in it.
+    func useSource(_ path: String) {
+        Settings.sourcePath = path
+        loadSource(preferring: Settings.currentVideoPath)
+    }
+
+    /// Makes `url` the Home Screen wallpaper (as if chosen with Choose Video…).
+    func setHomeVideo(_ url: URL) {
+        Settings.sourcePath = url.path
+        loadSource(preferring: url.path)
+    }
+
+    /// Videos already in use become the first library entries (first launch after updating).
+    private func seedLibrary() {
+        var seed: [URL] = []
+        if let cur = wallpaper.currentVideo { seed.append(cur) }
+        if let p = lock.separateSourcePath { seed.append(URL(fileURLWithPath: p)) }
+        seed += playlist + lockPlaylist + videos
+        addToLibrary(seed.filter { FileManager.default.fileExists(atPath: $0.path) })
+        library.forEach { makeThumbnail($0); loadInfo($0) }
+    }
+
+    func loadInfo(_ url: URL) {
+        guard videoInfo[url] == nil, FileManager.default.fileExists(atPath: url.path) else { return }
+        Task { @MainActor [weak self] in
+            var info = VideoInfo()
+            let asset = AVURLAsset(url: url)            // the original: its real resolution
+            if let track = try? await asset.loadTracks(withMediaType: .video).first {
+                if let size = try? await track.load(.naturalSize),
+                   let t = try? await track.load(.preferredTransform) {
+                    let r = CGRect(origin: .zero, size: size).applying(t)
+                    info.width = Int(abs(r.width).rounded()); info.height = Int(abs(r.height).rounded())
+                }
+                info.fps = Double((try? await track.load(.nominalFrameRate)) ?? 0)
+            }
+            let d = (try? await asset.load(.duration).seconds) ?? 0
+            info.duration = d.isFinite ? d : 0
+            info.unsupportedFormat = await VideoCompat.unsupportedFormat(url)
+            self?.videoInfo[url] = info
+        }
+    }
+
+    /// After a conversion finishes, the library's format note needs a refresh.
+    func refreshInfo(_ url: URL) {
+        videoInfo[url] = nil
+        loadInfo(url)
+    }
+
     // MARK: Videos the Mac can't play (AV1 / VP9 / WebM …) → converted copies
 
     static let videoTypes: [UTType] = [.mpeg4Movie, .quickTimeMovie, UTType("com.apple.m4v-video") ?? .movie]
@@ -389,6 +504,7 @@ final class AppModel: ObservableObject {
         makeThumbnail(url)
         loadDuration(url)
         if wallpaper.currentVideo == url { wallpaper.show(video: url) }   // restarts on the converted copy
+        refreshInfo(url)
         syncLock()                                                       // lock video / lock playlist copies
     }
 
@@ -469,7 +585,7 @@ final class AppModel: ObservableObject {
             loadDuration(url)
             ensurePlayable(url)
         }
-        if added > 0 { setPlaylist(list, for: t) }
+        if added > 0 { setPlaylist(list, for: t); addToLibrary(urls) }
         return added
     }
 

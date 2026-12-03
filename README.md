@@ -44,6 +44,7 @@ Open **Loopdesk** from Launchpad, Spotlight or the Dock. The window has:
 - **Wallpaper assignments**, two cards side by side:
   - **Home Screen:** the live desktop wallpaper, with its preview, clip name, a **Choose video…** button and a Playing / Paused badge.
   - **Lock Screen:** what appears when your Mac is locked. **Use Home Screen video** (on by default) plays the same clip; turn it off and **Choose video…** to pick a separate one. **Play live wallpaper while Mac is locked** turns the live lock screen on or off (below).
+- **Wallpaper Library:** every wallpaper you've used or added, newest first (up to 60), as a strip of thumbnails. Each tile shows the video's **real** quality (4K / 1440p / 1080p badge, 60 fps, resolution, length) and its format status (e.g. "AV1 · converted"), so a "4K" file name that's really 1080p is obvious. Click a tile to set it as the Home Screen wallpaper; hover for **Set as Lock Screen**; right-click to add it to a playlist, show it in Finder or remove it. **Home** / **Lock** chips mark what's in use. Videos you choose anywhere join automatically; you can also drop videos from Finder onto it or use **Add Videos…**, and search once it grows.
 - **Videos in <folder>:** a thumbnail grid when you choose a folder with several clips (click one to use it).
 - **Settings:** pause on battery power, pause when the desktop is covered, open at login, **hide app from Dock** (Loopdesk keeps running with no Dock icon; open the window from the menu-bar icon, Launchpad or Spotlight), and **Shuffle videos**: Off, every minute, 5, 15 or 30 minutes, every hour, or after each video plays.
 - **Shuffle for: Home Screen | Lock Screen** (in Settings): one shuffle interface with two completely separate configurations. Switch it to choose which screen you're editing; each screen keeps its own **Shuffle videos** schedule, **Wallpaper Playlist** (up to 5 videos) and **Random order** setting, saved separately. Changing one never touches the other.
@@ -87,7 +88,7 @@ Loopdesk makes no network connections and collects nothing. It reads the videos 
 
 ## Testing
 
-Loopdesk has a built-in self-test (98 checks). It drives every feature through the same code as the buttons, uses throwaway settings and a fake wallpaper setter, and leaves your real setup alone:
+Loopdesk has a built-in self-test (107 checks). It drives every feature through the same code as the buttons, uses throwaway settings and a fake wallpaper setter, and leaves your real setup alone:
 
 ```bash
 scripts/make-test-clips.sh                     # needs ffmpeg; writes test-media/selftest
@@ -105,6 +106,7 @@ Launch options for scripting: `--video <file>` sets the home video; `--scroll-to
 | `Sources/Loopdesk/WallpaperController.swift` | One borderless window per screen at desktop window level (behind Finder icons, on all Spaces, ignores clicks), each with an `AVPlayerLayer` on a shared `AVQueuePlayer` + `AVPlayerLooper`. Rebuilds windows when displays change; tracks pause reasons. |
 | `Sources/Loopdesk/AppModel.swift` | Shared state and actions for the window and menus: video source, pickers, thumbnails, pausing, shuffle, login item, lock screen. |
 | `Sources/Loopdesk/MainView.swift` | SwiftUI main window. |
+| `Sources/Loopdesk/LibraryView.swift` | Wallpaper Library strip: quality badges, Home/Lock chips, set/assign actions, Finder drop, search. |
 | `Sources/Loopdesk/PlaylistView.swift` | Wallpaper Playlist card: numbered tiles, drag to reorder, Finder drop, add/remove. |
 | `Sources/Loopdesk/AppDelegate.swift` | App lifecycle, main menu, window on launch/reopen, menu-bar extra. |
 | `Sources/Loopdesk/LockScreen.swift` | Lock video copy, `screensaver.json`, lock-screen still and restore, saver install, reading the selected screen saver and lock delay, starting the screen saver. |

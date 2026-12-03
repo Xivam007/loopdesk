@@ -8,6 +8,12 @@ enum Settings {
     /// mp4/mov/m4v play directly; webm/mkv (and AV1/VP9 inside mp4) are converted first (VideoCompat).
     static let videoExtensions: Set<String> = ["mp4", "mov", "m4v", "webm", "mkv"]
 
+    /// Wallpaper Library: every video used or added, newest first.
+    static var libraryPaths: [String] {
+        get { d.stringArray(forKey: "libraryPaths") ?? [] }
+        set { d.set(newValue, forKey: "libraryPaths") }
+    }
+
     /// Original video path → its converted, playable copy (see VideoCompat).
     static var convertedVideos: [String: String] {
         get { d.dictionary(forKey: "convertedVideos") as? [String: String] ?? [:] }

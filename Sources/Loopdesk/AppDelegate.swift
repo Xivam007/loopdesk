@@ -69,6 +69,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
         NSApp.activate(ignoringOtherApps: true)
         window?.makeKeyAndOrderFront(nil)
+        DispatchQueue.main.async { [weak self] in self?.window?.makeFirstResponder(nil) }   // no field focused on open
     }
 
     // MARK: App menu bar (Loopdesk / File / Edit / Window)

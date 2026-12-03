@@ -25,6 +25,7 @@ struct MainView: View {
                     lockCard.frame(maxHeight: .infinity, alignment: .top)
                 }
                 .fixedSize(horizontal: false, vertical: true)      // both cards as tall as the taller one
+                LibraryView(model: model)
                 if model.videos.count > 1 { library }
                 settings
                 Text("Closing this window keeps your wallpaper playing. Quit Loopdesk (⌘Q) to stop it.")

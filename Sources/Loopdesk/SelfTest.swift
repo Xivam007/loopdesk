@@ -235,6 +235,38 @@ final class SelfTestDelegate: NSObject, NSApplicationDelegate {
         check("playlist: empty playlist falls back to the folder for Next", model.canGoNext == (model.videos.count > 1))
         try? FileManager.default.removeItem(at: extraDir)
 
+        // 9d. Wallpaper Library
+        let q = AppModel.qualityLabel
+        check("library: quality labels (8K / 4K / 1440p / 1080p / 720p, portrait too)",
+              q(7680, 4320) == "8K" && q(3840, 2160) == "4K" && q(3840, 1608) == "4K" && q(2560, 1440) == "1440p" &&
+              q(1920, 1080) == "1080p" && q(1080, 1920) == "1080p" && q(1280, 720) == "720p" && q(640, 360) == "SD")
+        let lib = model.videos
+        model.pick(lib[1])
+        check("library: videos you use are added automatically", model.library.contains(lib[1]))
+        model.library.forEach { model.removeFromLibrary($0) }
+        model.addToLibrary([lib[0]])
+        model.addToLibrary([lib[1], lib[2], lib[0], notVideo])
+        check("library: newest first, no duplicates, videos only", model.library == [lib[1], lib[2], lib[0]])
+        check("library: saved", Settings.libraryPaths == model.library.map(\.path))
+        model.removeFromLibrary(lib[2])
+        check("library: remove", model.library == [lib[1], lib[0]])
+        let fakes = (0..<70).map { URL(fileURLWithPath: "/tmp/loopdesk-fake-\($0).mp4") }
+        model.addToLibrary(fakes)
+        check("library: keeps the newest 60", model.library.count == AppModel.libraryLimit && model.library.first == fakes[0])
+        fakes.forEach { model.removeFromLibrary($0) }
+        model.addToLibrary([lib[0], lib[1], lib[2]])
+        for _ in 0..<40 where model.videoInfo[lib[0]] == nil { await wait(0.1) }
+        let info = model.videoInfo[lib[0]]
+        check("library: reads real resolution, fps and length",
+              info?.width == 1280 && info?.height == 720 && info?.quality == "720p" && Int(info?.fps ?? 0) == 30 &&
+              abs((info?.duration ?? 0) - 2) < 0.2 && info?.unsupportedFormat == nil,
+              info.map { "\($0.width)×\($0.height) \($0.quality) \(Int($0.fps)) fps \(String(format: "%.1f", $0.duration)) s" } ?? "nil")
+        model.setHomeVideo(lib[2])
+        check("library: Set as Home Screen makes it the wallpaper",
+              model.currentVideo == lib[2] && Settings.sourcePath == lib[2].path)
+        model.useSource(folder)                              // back to the test folder for later checks
+        check("library: test folder restored", model.videos.count == lib.count)
+
         // 10. Thumbnails
         func missingThumbs() -> Int { model.videos.filter { model.thumbnails[$0] == nil }.count }
         for _ in 0..<20 where missingThumbs() > 0 { await wait(0.25) }
