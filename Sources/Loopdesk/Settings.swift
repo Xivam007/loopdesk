@@ -6,7 +6,15 @@ enum Settings {
     static var d = UserDefaults.standard
 
     /// mp4/mov/m4v play directly; webm/mkv (and AV1/VP9 inside mp4) are converted first (VideoCompat).
-    static let videoExtensions: Set<String> = ["mp4", "mov", "m4v", "webm", "mkv"]
+    /// GIFs are converted once to a looping video too, but live in their own GIFs section (`gifPaths`).
+    static let videoExtensions: Set<String> = ["mp4", "mov", "m4v", "webm", "mkv", "gif"]
+    static func isGIF(_ url: URL) -> Bool { url.pathExtension.lowercased() == "gif" }
+
+    /// GIFs section: every GIF added, newest first (kept apart from the video Library).
+    static var gifPaths: [String] {
+        get { d.stringArray(forKey: "gifPaths") ?? [] }
+        set { d.set(newValue, forKey: "gifPaths") }
+    }
 
     /// Wallpaper Library: every video used or added, newest first.
     static var libraryPaths: [String] {
@@ -110,7 +118,7 @@ enum Settings {
         let items = (try? FileManager.default.contentsOfDirectory(
             at: url, includingPropertiesForKeys: nil, options: [.skipsHiddenFiles])) ?? []
         return items
-            .filter { videoExtensions.contains($0.pathExtension.lowercased()) }
+            .filter { videoExtensions.contains($0.pathExtension.lowercased()) && !isGIF($0) }   // folders: videos only
             .sorted { $0.lastPathComponent.localizedStandardCompare($1.lastPathComponent) == .orderedAscending }
     }
 }

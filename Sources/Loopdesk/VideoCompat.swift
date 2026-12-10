@@ -1,5 +1,6 @@
 import AVFoundation
 import Foundation
+import ImageIO
 
 /// Makes videos the Mac can't decode playable.
 ///
@@ -19,8 +20,40 @@ enum VideoCompat {
     ]
     static var ffmpegPath: String? { ffmpegCandidates.first { FileManager.default.isExecutableFile(atPath: $0) } }
 
-    /// Containers macOS can't open at all.
-    static let foreignContainers: Set<String> = ["webm", "mkv"]
+    /// Containers macOS can't open at all (as a video).
+    static let foreignContainers: Set<String> = ["webm", "mkv", "gif"]
+
+    // MARK: GIFs
+
+    struct GIFInfo { var width = 0, height = 0, frames = 0; var duration = 0.0 }
+    /// Size, frame count and length of an animated GIF (ImageIO, no decoding of the pixels).
+    static func gifInfo(_ url: URL) -> GIFInfo? {
+        guard let src = CGImageSourceCreateWithURL(url as CFURL, nil) else { return nil }
+        var info = GIFInfo(); info.frames = CGImageSourceGetCount(src)
+        guard info.frames > 0 else { return nil }
+        if let p = CGImageSourceCopyPropertiesAtIndex(src, 0, nil) as? [CFString: Any] {
+            info.width = p[kCGImagePropertyPixelWidth] as? Int ?? 0; info.height = p[kCGImagePropertyPixelHeight] as? Int ?? 0
+        }
+        for i in 0..<info.frames {
+            let g = (CGImageSourceCopyPropertiesAtIndex(src, i, nil) as? [CFString: Any])?[kCGImagePropertyGIFDictionary] as? [CFString: Any]
+            var delay = (g?[kCGImagePropertyGIFUnclampedDelayTime] as? Double) ?? (g?[kCGImagePropertyGIFDelayTime] as? Double) ?? 0.1
+            if delay < 0.02 { delay = 0.1 }                  // browsers treat 0 / 10 ms delays as 100 ms
+            info.duration += delay
+        }
+        return info
+    }
+    /// First frame of a GIF (thumbnail before it's converted).
+    static func gifFirstFrame(_ url: URL) -> CGImage? {
+        guard let src = CGImageSourceCreateWithURL(url as CFURL, nil) else { return nil }
+        return CGImageSourceCreateImageAtIndex(src, 0, nil)
+    }
+    /// Whole-number upscale for small pixel-art GIFs (480 px or smaller): reach about 1080 px tall with
+    /// sharp pixels, never past 4K. Bigger GIFs keep their size and scale smoothly on screen.
+    static func gifScale(width: Int, height: Int) -> Int {
+        guard width > 0, height > 0, max(width, height) <= 480 else { return 1 }
+        let want = Int((1080.0 / Double(height)).rounded(.up))
+        return max(1, min(want, 2160 / height, 3840 / width))
+    }
 
     // MARK: Mapping original → playable copy
 
@@ -40,7 +73,7 @@ enum VideoCompat {
     static func unsupportedFormat(_ url: URL) async -> String? {
         guard FileManager.default.fileExists(atPath: url.path) else { return nil }   // missing: nothing to convert
         let ext = url.pathExtension.lowercased()
-        if foreignContainers.contains(ext) { return ext == "webm" ? "WebM" : "MKV" }
+        if foreignContainers.contains(ext) { return ext == "webm" ? "WebM" : ext == "gif" ? "GIF" : "MKV" }
         let asset = AVURLAsset(url: url)
         guard let track = try? await asset.loadTracks(withMediaType: .video).first else {
             return (try? await asset.load(.isPlayable)) == true ? nil : "an unsupported format"
@@ -79,18 +112,30 @@ enum VideoCompat {
         let fm = FileManager.default
         try fm.createDirectory(at: convertedDir, withIntermediateDirectories: true)
         let dest = convertedDir.appendingPathComponent(
-            "\(url.deletingPathExtension().lastPathComponent)-\(shortHash(url.path))-hevc.mp4")
+            "\(url.deletingPathExtension().lastPathComponent)-\(shortHash(url.path))-\(url.pathExtension.lowercased() == "gif" ? "gif" : "hevc").mp4")
         let temp = convertedDir.appendingPathComponent(".converting-\(UUID().uuidString).mp4")
         defer { try? fm.removeItem(at: temp) }
 
-        let duration = (try? await AVURLAsset(url: url).load(.duration).seconds).flatMap { $0.isFinite && $0 > 0 ? $0 : nil }
+        var duration = (try? await AVURLAsset(url: url).load(.duration).seconds).flatMap { $0.isFinite && $0 > 0 ? $0 : nil }
         let common = ["-hide_banner", "-nostdin", "-y", "-i", url.path, "-map", "0:v:0", "-an",
                       "-movflags", "+faststart", "-progress", "pipe:1", "-nostats"]
-        let hevc = ["-c:v", "hevc_videotoolbox", "-q:v", "70", "-tag:v", "hvc1", "-pix_fmt", "yuv420p"]
-        let x264 = ["-c:v", "libx264", "-preset", "veryfast", "-crf", "18", "-pix_fmt", "yuv420p"]
+        var hevc = ["-c:v", "hevc_videotoolbox", "-q:v", "70", "-tag:v", "hvc1", "-pix_fmt", "yuv420p"]
+        var x264 = ["-c:v", "libx264", "-preset", "veryfast", "-crf", "18", "-pix_fmt", "yuv420p"]
+        var encoders = [hevc, x264]
+        if url.pathExtension.lowercased() == "gif" {
+            // GIF → H.264 loop: whole-number nearest-neighbour upscale for small GIFs (sharp pixels),
+            // even dimensions, transparency flattened onto black, tuned for flat animation.
+            let g = gifInfo(url); duration = g?.duration
+            let f = gifScale(width: g?.width ?? 0, height: g?.height ?? 0)
+            let vf = (f > 1 ? "scale=iw*\(f):ih*\(f):flags=neighbor," : "")
+                + "pad=ceil(iw/2)*2:ceil(ih/2)*2:color=black,format=yuv420p"
+            x264 = ["-vf", vf, "-c:v", "libx264", "-preset", "medium", "-crf", "14", "-tune", "animation", "-pix_fmt", "yuv420p"]
+            hevc = ["-vf", vf, "-c:v", "hevc_videotoolbox", "-q:v", "80", "-tag:v", "hvc1", "-pix_fmt", "yuv420p"]
+            encoders = [x264, hevc]
+        }
 
         var lastError = ""
-        for encoder in [hevc, x264] {
+        for encoder in encoders {
             let args = common + encoder + [temp.path]
             let (status, stderr) = await run(ffmpeg, args, duration: duration, progress: progress)
             if status == 0 {
@@ -104,7 +149,7 @@ enum VideoCompat {
                 return dest
             }
             lastError = stderr.split(separator: "\n").suffix(2).joined(separator: " ")
-            Log.write("conversion attempt failed (\(encoder[1])): \(lastError)")
+            Log.write("conversion attempt failed (\(encoder.first { $0.hasPrefix("lib") || $0.hasSuffix("toolbox") } ?? "?")): \(lastError)")
         }
         throw ConversionError.failed(lastError.isEmpty ? "ffmpeg couldn't convert this video." : lastError)
     }

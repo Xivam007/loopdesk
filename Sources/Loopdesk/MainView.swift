@@ -36,6 +36,9 @@ struct MainView: View {
                         LibraryView(model: model)
                             .padding(22)
                             .glassPanel()
+                        GIFView(model: model)
+                            .padding(22)
+                            .glassPanel()
                         if model.videos.count > 1 { folderPane }
                         HStack(alignment: .top, spacing: 18) {
                             settingsPane.frame(width: 360)
@@ -161,7 +164,7 @@ struct MainView: View {
     private func conversionBar(_ job: AppModel.ConversionJob) -> some View {
         HStack(spacing: 12) {
             ProgressView(value: job.progress).frame(width: 180).tint(Theme.sun)
-            Text("Converting “\(job.name)” (\(job.format) → HEVC, same resolution) so your Mac can play it… \(Int(job.progress * 100))%"
+            Text(job.format == "GIF" ? "Preparing GIF “\(job.name)” as a smooth looping wallpaper… \(Int(job.progress * 100))%" : "Converting “\(job.name)” (\(job.format) → HEVC, same resolution) so your Mac can play it… \(Int(job.progress * 100))%"
                  + (job.queued > 0 ? " · \(job.queued) more waiting" : ""))
                 .font(.callout)
                 .lineLimit(1).truncationMode(.middle)

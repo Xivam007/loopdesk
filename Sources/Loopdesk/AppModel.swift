@@ -355,10 +355,13 @@ final class AppModel: ObservableObject {
     }
 
     /// Adds videos to the front of the library (newest first), skipping non-videos and duplicates.
+    /// GIFs go to their own GIFs section instead.
     func addToLibrary(_ urls: [URL]) {
+        let gifURLs = urls.filter(Settings.isGIF)
+        if !gifURLs.isEmpty { addGIFs(gifURLs) }
         var list = library
         var changed = false
-        for url in urls.reversed() where Self.isVideo(url) && !list.contains(url) {
+        for url in urls.reversed() where Self.isVideo(url) && !Settings.isGIF(url) && !list.contains(url) {
             list.insert(url, at: 0)
             changed = true
             makeThumbnail(url)
@@ -368,6 +371,39 @@ final class AppModel: ObservableObject {
         if list.count > Self.libraryLimit { list = Array(list.prefix(Self.libraryLimit)) }
         library = list
         Settings.libraryPaths = list.map(\.path)
+    }
+
+    // MARK: GIFs section (separate from the video Library)
+
+    static let gifLimit = 60
+    @Published private(set) var gifs: [URL] = Settings.gifPaths.map { URL(fileURLWithPath: $0) }
+
+    /// Adds GIFs to the front of the GIFs section and converts each once to a looping video.
+    func addGIFs(_ urls: [URL]) {
+        var list = gifs, changed = false
+        for url in urls.reversed() where Settings.isGIF(url) && !list.contains(url) && FileManager.default.fileExists(atPath: url.path) {
+            list.insert(url, at: 0); changed = true
+            makeThumbnail(url); loadInfo(url); ensurePlayable(url)
+        }
+        guard changed else { return }
+        if list.count > Self.gifLimit { list = Array(list.prefix(Self.gifLimit)) }
+        gifs = list
+        Settings.gifPaths = list.map(\.path)
+    }
+
+    func removeGIF(_ url: URL) {
+        gifs.removeAll { $0 == url }
+        Settings.gifPaths = gifs.map(\.path)
+    }
+
+    func chooseGIFs() {
+        let panel = NSOpenPanel()
+        panel.title = "Add GIFs"
+        panel.allowedContentTypes = [.gif]
+        panel.allowsMultipleSelection = true
+        NSApp.activate(ignoringOtherApps: true)
+        guard panel.runModal() == .OK else { return }
+        addGIFs(panel.urls)
     }
 
     func removeFromLibrary(_ url: URL) {
@@ -406,10 +442,20 @@ final class AppModel: ObservableObject {
         seed += playlist + lockPlaylist + videos
         addToLibrary(seed.filter { FileManager.default.fileExists(atPath: $0.path) })
         library.forEach { makeThumbnail($0); loadInfo($0) }
+        gifs.forEach { makeThumbnail($0); loadInfo($0); ensurePlayable($0) }
     }
 
     func loadInfo(_ url: URL) {
         guard videoInfo[url] == nil, FileManager.default.fileExists(atPath: url.path) else { return }
+        if Settings.isGIF(url) {                            // ImageIO: real pixel size, frames, length
+            var info = VideoInfo(); info.unsupportedFormat = "GIF"
+            if let g = VideoCompat.gifInfo(url) {
+                info.width = g.width; info.height = g.height; info.duration = g.duration
+                info.fps = g.duration > 0 ? Double(g.frames) / g.duration : 0
+            }
+            videoInfo[url] = info
+            return
+        }
         Task { @MainActor [weak self] in
             var info = VideoInfo()
             let asset = AVURLAsset(url: url)            // the original: its real resolution
@@ -678,7 +724,8 @@ final class AppModel: ObservableObject {
         thumbnailsInFlight.insert(url)
         Task { @MainActor [weak self] in
             // Frames' async work runs off the main thread; we resume here on the main actor.
-            let cg = await Frames.representativeImage(of: url, maxSize: CGSize(width: 640, height: 360))
+            var cg = await Frames.representativeImage(of: url, maxSize: CGSize(width: 640, height: 360))
+            if cg == nil, Settings.isGIF(url) { cg = VideoCompat.gifFirstFrame(url) }   // not converted yet
             guard let self else { return }
             self.thumbnailsInFlight.remove(url)
             guard let cg else { return }

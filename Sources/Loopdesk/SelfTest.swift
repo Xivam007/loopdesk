@@ -311,6 +311,9 @@ final class SelfTestDelegate: NSObject, NSApplicationDelegate {
         // 16. Videos the Mac can't play (AV1 / VP9 / WebM) → converted copies
         await compatTests(model: model, tmp: tmp)
 
+        // 17. GIFs section
+        await gifTests(model: model, tmp: tmp)
+
         try? FileManager.default.removeItem(at: tmp)
         UserDefaults().removePersistentDomain(forName: suite)
     }
@@ -509,6 +512,46 @@ final class SelfTestDelegate: NSObject, NSApplicationDelegate {
 
         model.setLockMode(.sameAsHome)
         check("back to same as home", model.lockMode == .sameAsHome && model.lockVideoName == model.currentVideo?.deletingPathExtension().lastPathComponent)
+    }
+
+    @MainActor
+    private func gifTests(model: AppModel, tmp: URL) async {
+        guard let ffmpeg = VideoCompat.ffmpegPath else { print("SKIP  GIF tests (ffmpeg not installed)"); return }
+        let dir = tmp.appendingPathComponent("gifs"); try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        let gif = dir.appendingPathComponent("pixel cat.gif")
+        let p = Process(); p.executableURL = URL(fileURLWithPath: ffmpeg)
+        p.arguments = ["-v", "error", "-y", "-f", "lavfi", "-i", "testsrc=size=64x40:rate=10", "-t", "1.2", "-loop", "0", gif.path]
+        try? p.run(); p.waitUntilExit()
+        let fmt = await VideoCompat.unsupportedFormat(gif)
+        check("gif: detected as GIF", Settings.isGIF(gif) && fmt == "GIF", fmt ?? "nil")
+        let info = VideoCompat.gifInfo(gif)
+        check("gif: real size, frames and length", info?.width == 64 && info?.height == 40 && (info?.frames ?? 0) >= 10 && abs((info?.duration ?? 0) - 1.2) < 0.15,
+              "\(info?.width ?? 0)x\(info?.height ?? 0), \(info?.frames ?? 0) frames, \(String(format: "%.2f", info?.duration ?? 0)) s")
+        check("gif: small pixel-art GIFs scale up by a whole number, normal ones don't", VideoCompat.gifScale(width: 64, height: 40) == 27
+              && VideoCompat.gifScale(width: 1920, height: 1080) == 1 && VideoCompat.gifScale(width: 800, height: 450) == 1
+              && VideoCompat.gifScale(width: 200, height: 120) == 9)
+        let libraryBefore = model.library
+        model.addToLibrary([gif])
+        check("gif: kept out of the video Library", model.library == libraryBefore)
+        check("gif: listed in the GIFs section", model.gifs.first == gif && Settings.gifPaths.first == gif.path)
+        for _ in 0..<120 where !VideoCompat.hasPlayableCopy(gif) { await wait(0.25) }
+        let copy = VideoCompat.playableURL(gif)
+        var size = CGSize.zero
+        if let t = try? await AVURLAsset(url: copy).loadTracks(withMediaType: .video).first { size = (try? await t.load(.naturalSize)) ?? .zero }
+        let copyFormat = await VideoCompat.unsupportedFormat(copy)
+        check("gif: converted once to a playable looping video", copy != gif && copyFormat == nil)
+        check("gif: pixel art scaled up sharp (×27 → 1728×1080)", size == CGSize(width: 1728, height: 1080), "\(Int(size.width))x\(Int(size.height))")
+        model.setHomeVideo(gif)
+        await wait(1.0)
+        check("gif: plays as the Home Screen wallpaper", model.currentVideo == gif)
+        let mixed = dir.appendingPathComponent("folder"); try? FileManager.default.createDirectory(at: mixed, withIntermediateDirectories: true)
+        try? FileManager.default.copyItem(at: gif, to: mixed.appendingPathComponent("a.gif"))
+        try? FileManager.default.copyItem(at: model.library.first ?? gif, to: mixed.appendingPathComponent("b.mp4"))
+        let saved = Settings.sourcePath; Settings.sourcePath = mixed.path
+        check("gif: folders of videos skip GIFs", Settings.videosInSource().map(\.lastPathComponent) == ["b.mp4"])
+        Settings.sourcePath = saved
+        model.removeGIF(gif)
+        check("gif: removed from the GIFs section", !model.gifs.contains(gif))
     }
 
     @MainActor
